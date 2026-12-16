@@ -62,12 +62,49 @@ void init_Vloc_table_type(struct Vloc_table* vloc_tab)
     return;
 }
 
+void init_Atwfc_table_type(struct Atwfc_table* atwfc_tab)
+{
+    memset(atwfc_tab, 0, sizeof(*atwfc_tab));
+    atwfc_tab->q_co = NULL;
+    atwfc_tab->fk = NULL;
+    atwfc_tab->dfk = NULL;
+    atwfc_tab->tabulated = NULL;
+
+    return;
+}
+
+void init_Hubbard_type(struct Hubbard* hubbard)
+{
+    memset(hubbard, 0, sizeof(*hubbard));
+    hubbard->is_hubbard = false;
+    hubbard->noinv = false;
+    hubbard->lmax = -1;
+    hubbard->species_has_hubbard = NULL;
+    hubbard->U = NULL;
+    hubbard->J0 = NULL;
+    hubbard->effU = NULL;
+    hubbard->n = NULL;
+    hubbard->l = NULL;
+    hubbard->upf_wfc_idx = NULL;
+    hubbard->ns = NULL;
+
+    return;
+}
+
 void init_local_pseudo_type(struct local_pseudo* lpseudo)
 {
     memset(lpseudo, 0, sizeof(*lpseudo));
     lpseudo->Vloc_atomic = NULL;
     lpseudo->r_grid = NULL;
     lpseudo->rab_grid = NULL;
+    lpseudo->has_so = false;
+    lpseudo->nwfc = 0;
+    lpseudo->wfc_l = NULL;
+    lpseudo->wfc_ngrid = NULL;
+    lpseudo->wfc_occ = NULL;
+    lpseudo->wfc_j = NULL;
+    lpseudo->wfc_label = NULL;
+    lpseudo->wfc_chi = NULL;
 
     return;
 }
@@ -80,5 +117,7 @@ void init_Pseudo_type(struct Pseudo* pseudo)
     pseudo->Fsign = NULL;
     pseudo->fCoeff = NULL;
     init_Vloc_table_type(pseudo->vloc_table);
+    init_Atwfc_table_type(pseudo->atwfc_table);
+    init_Hubbard_type(pseudo->hubbard);
     return;
 }

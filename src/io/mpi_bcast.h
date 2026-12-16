@@ -16,3 +16,6 @@ void Bcast_symmetries(ND_int nsyms, struct symmetry* symms, int root,
 
 void Bcast_local_pseudo(struct local_pseudo* loc_pseudo, bool alloc_mem,
                         int root, MPI_Comm comm);
+
+void Bcast_hubbard_params(struct Hubbard* hubbard, bool alloc_mem, int root,
+                          MPI_Comm comm);

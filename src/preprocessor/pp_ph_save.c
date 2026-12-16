@@ -21,6 +21,12 @@ This file contains functions which are os dependent.
 static ND_int find_nqpools(const char* out_dir, char* buffer_tmp,
                            ND_int buffer_size);
 
+static int copy_ph_pool_file(const char* out_dir, const char* ph_save_dir,
+                             const char* scf_prefix, ND_int ph_x_qpools,
+                             int idyn, const char* src_basename,
+                             const char* dest_basename, char* buf_src,
+                             char* buf_dest, char* buf_tmp, size_t buf_len);
+
 void create_ph_save_dir_pp_qe(const char* inp_file)
 {
     //  parse the input file
@@ -321,6 +327,9 @@ void create_ph_save_dir_pp_qe(const char* inp_file)
         error_msg("Error parsing data-file-schema.xml file");
     }
 
+    bool has_dftU =
+        (ezxml_get(qexml, "output", 0, "dft", 0, "dftU", -1) != NULL);
+
     ezxml_t atom_specs = ezxml_get(qexml, "input", 0, "atomic_species", -1);
     if (atom_specs == NULL)
     {
@@ -351,6 +360,23 @@ void create_ph_save_dir_pp_qe(const char* inp_file)
             printf("Warning : Error copying file %s.\n", src_file_tmp);
         }
     }
+
+    if (has_dftU)
+    {
+        cwk_path_join_multiple(
+            (const char*[]){out_dir, prefix_dir, "occup.txt", NULL},
+            src_file_tmp, PH_X_INP_READ_BUF_SIZE);
+
+        cwk_path_join_multiple(
+            (const char*[]){PH_SAVE_DIR_NAME, "occup.txt", NULL}, dest_file_tmp,
+            PH_X_INP_READ_BUF_SIZE);
+
+        if (0 != copy_files(src_file_tmp, dest_file_tmp))
+        {
+            printf("Warning : Error copying DFT+U file %s.\n", src_file_tmp);
+        }
+    }
+
     ezxml_free(qexml);
     fclose(fp_xml);
 
@@ -422,7 +448,7 @@ void create_ph_save_dir_pp_qe(const char* inp_file)
     ND_int ph_x_qpools =
         find_nqpools(out_dir, tmp_file_buf, PH_X_INP_READ_BUF_SIZE);
 
-    // 3) copy dvscf files
+    // 3) copy dvscf files (and DFT+U dnsbare/dnsscf files if present)
     for (int idyn = 0; idyn < ndyn; ++idyn)
     {
         char dvscf_tmp_str[32];
@@ -436,45 +462,37 @@ void create_ph_save_dir_pp_qe(const char* inp_file)
         {
             strcpy(dvscf_tmp_str, "1");
         }
-        // set the source file
-        for (ND_int iphx_pool = 0; iphx_pool < ph_x_qpools; ++iphx_pool)
+
+        char src_name[PH_X_INP_READ_BUF_SIZE];
+        char dest_name[64];
+        snprintf(src_name, sizeof(src_name), "%s.%s%s", scf_prefix,
+                 dvscf_prefix, dvscf_tmp_str);
+        snprintf(dest_name, sizeof(dest_name), "dvscf%d", idyn + 1);
+
+        copy_ph_pool_file(out_dir, PH_SAVE_DIR_NAME, scf_prefix, ph_x_qpools,
+                          idyn, src_name, dest_name, src_file_tmp,
+                          dest_file_tmp, tmp_file_buf, PH_X_INP_READ_BUF_SIZE);
+
+        if (has_dftU)
         {
-            char ph0_tmp[16];
-            snprintf(ph0_tmp, sizeof(ph0_tmp) - 1, "_ph%d", (int)iphx_pool);
-            if (idyn)
+            snprintf(src_name, sizeof(src_name), "%s.dnsbare", scf_prefix);
+            snprintf(dest_name, sizeof(dest_name), "dnsbare%d", idyn + 1);
+            if (0 != copy_ph_pool_file(out_dir, PH_SAVE_DIR_NAME, scf_prefix,
+                                       ph_x_qpools, idyn, src_name, dest_name,
+                                       src_file_tmp, dest_file_tmp,
+                                       tmp_file_buf, PH_X_INP_READ_BUF_SIZE))
             {
-                // use dest_file_tmp and tmp_file_buf as tmp buffer string
-                snprintf(dest_file_tmp, PH_X_INP_READ_BUF_SIZE, "%s.q_%d",
-                         scf_prefix, idyn + 1);
-                snprintf(tmp_file_buf, PH_X_INP_READ_BUF_SIZE, "%s.%s%s",
-                         scf_prefix, dvscf_prefix, dvscf_tmp_str);
-
-                cwk_path_join_multiple(
-                    (const char*[]){out_dir, ph0_tmp, dest_file_tmp,
-                                    tmp_file_buf, NULL},
-                    src_file_tmp, PH_X_INP_READ_BUF_SIZE);
-            }
-            else
-            {
-                snprintf(tmp_file_buf, PH_X_INP_READ_BUF_SIZE, "%s.%s%s",
-                         scf_prefix, dvscf_prefix, dvscf_tmp_str);
-
-                cwk_path_join_multiple(
-                    (const char*[]){out_dir, ph0_tmp, tmp_file_buf, NULL},
-                    src_file_tmp, PH_X_INP_READ_BUF_SIZE);
+                printf("Warning : Error copying DFT+U file %s.\n", src_name);
             }
 
-            snprintf(tmp_file_buf, PH_X_INP_READ_BUF_SIZE - 1, "dvscf%d",
-                     idyn + 1);
-
-            // set the destination
-            cwk_path_join_multiple(
-                (const char*[]){PH_SAVE_DIR_NAME, tmp_file_buf, NULL},
-                dest_file_tmp, PH_X_INP_READ_BUF_SIZE);
-
-            if (0 == copy_files(src_file_tmp, dest_file_tmp))
+            snprintf(src_name, sizeof(src_name), "%s.dnsscf", scf_prefix);
+            snprintf(dest_name, sizeof(dest_name), "dnsscf%d", idyn + 1);
+            if (0 != copy_ph_pool_file(out_dir, PH_SAVE_DIR_NAME, scf_prefix,
+                                       ph_x_qpools, idyn, src_name, dest_name,
+                                       src_file_tmp, dest_file_tmp,
+                                       tmp_file_buf, PH_X_INP_READ_BUF_SIZE))
             {
-                break;
+                printf("Warning : Error copying DFT+U file %s.\n", src_name);
             }
         }
     }
@@ -524,6 +542,41 @@ void create_ph_save_dir_pp_qe(const char* inp_file)
 
     free(read_buf);
     free(inputs_vals);
+}
+
+static int copy_ph_pool_file(const char* out_dir, const char* ph_save_dir,
+                             const char* scf_prefix, ND_int ph_x_qpools,
+                             int idyn, const char* src_basename,
+                             const char* dest_basename, char* buf_src,
+                             char* buf_dest, char* buf_tmp, size_t buf_len)
+{
+    cwk_path_join_multiple((const char*[]){ph_save_dir, dest_basename, NULL},
+                           buf_dest, buf_len);
+
+    for (ND_int iphx_pool = 0; iphx_pool < ph_x_qpools; ++iphx_pool)
+    {
+        char ph0_tmp[16];
+        snprintf(ph0_tmp, sizeof(ph0_tmp), "_ph%d", (int)iphx_pool);
+        if (idyn > 0)
+        {
+            snprintf(buf_tmp, buf_len, "%s.q_%d", scf_prefix, idyn + 1);
+            cwk_path_join_multiple(
+                (const char*[]){out_dir, ph0_tmp, buf_tmp, src_basename, NULL},
+                buf_src, buf_len);
+        }
+        else
+        {
+            cwk_path_join_multiple(
+                (const char*[]){out_dir, ph0_tmp, src_basename, NULL}, buf_src,
+                buf_len);
+        }
+
+        if (0 == copy_files(buf_src, buf_dest))
+        {
+            return 0;
+        }
+    }
+    return -1;
 }
 
 static ND_int find_nqpools(const char* out_dir, char* buffer_tmp,

@@ -4,7 +4,7 @@ TARGET 		 :=  lelphc
 
 #### make start here
 
-SUBDIR = nonloc io/ezxml parser/inih io \
+SUBDIR = nonloc hubbard io/ezxml parser/inih io \
 		 io/qe common dvloc elph wfc \
 		 symmetries fft common/cwalk \
 		 preprocessor interpolation \

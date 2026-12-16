@@ -18,6 +18,16 @@ yambo
 #include "elphC.h"
 #include "io/ezxml/ezxml.h"
 
+static void alloc_upf_wfc_arrays(struct local_pseudo* loc_pseudo,
+                                 const ND_int nwfc, const ND_int ngrid);
+
+static void normalize_orbital_label(char* label);
+
+static void parse_upf2_pswfc(ezxml_t upfFP, struct local_pseudo* loc_pseudo);
+
+static void parse_upf1_pswfc(ezxml_t upfFP, struct local_pseudo* loc_pseudo,
+                             const ND_int nwfc);
+
 static void parse_upf2(FILE* fp, struct local_pseudo* loc_pseudo);
 
 static void parse_upf1(FILE* fp, struct local_pseudo* loc_pseudo);
@@ -48,6 +58,263 @@ void parse_upf(const char* filename, struct local_pseudo* loc_pseudo)
         error_msg("Only UPF-1 or UPF-2 file formats supported");
     }
     fclose(fp);
+}
+
+static void alloc_upf_wfc_arrays(struct local_pseudo* loc_pseudo,
+                                 const ND_int nwfc, const ND_int ngrid)
+{
+    loc_pseudo->nwfc = nwfc;
+    if (nwfc <= 0)
+    {
+        loc_pseudo->wfc_l = NULL;
+        loc_pseudo->wfc_ngrid = NULL;
+        loc_pseudo->wfc_occ = NULL;
+        loc_pseudo->wfc_j = NULL;
+        loc_pseudo->wfc_label = NULL;
+        loc_pseudo->wfc_chi = NULL;
+        return;
+    }
+
+    loc_pseudo->wfc_l = calloc(nwfc, sizeof(int));
+    CHECK_ALLOC(loc_pseudo->wfc_l);
+
+    loc_pseudo->wfc_ngrid = calloc(nwfc, sizeof(ND_int));
+    CHECK_ALLOC(loc_pseudo->wfc_ngrid);
+
+    loc_pseudo->wfc_occ = calloc(nwfc, sizeof(ELPH_float));
+    CHECK_ALLOC(loc_pseudo->wfc_occ);
+
+    loc_pseudo->wfc_j = calloc(nwfc, sizeof(ELPH_float));
+    CHECK_ALLOC(loc_pseudo->wfc_j);
+
+    loc_pseudo->wfc_label = calloc(nwfc * 16, sizeof(char));
+    CHECK_ALLOC(loc_pseudo->wfc_label);
+
+    loc_pseudo->wfc_chi = calloc(nwfc * ngrid, sizeof(ELPH_float));
+    CHECK_ALLOC(loc_pseudo->wfc_chi);
+}
+
+static void normalize_orbital_label(char* label)
+{
+    if (!label)
+    {
+        return;
+    }
+    for (size_t i = 0; label[i] != '\0'; ++i)
+    {
+        label[i] = (char)toupper((unsigned char)label[i]);
+    }
+}
+
+static void parse_upf2_pswfc(ezxml_t upfFP, struct local_pseudo* loc_pseudo)
+{
+    if (loc_pseudo->nwfc <= 0)
+    {
+        return;
+    }
+
+    ezxml_t pswfc = ezxml_get(upfFP, "PP_PSWFC", -1);
+    if (pswfc == NULL)
+    {
+        error_msg("Reading PP_PSWFC from UPF-2 pseudo potential file failed");
+    }
+
+    const ND_int ngrid = loc_pseudo->ngrid;
+    const ND_int nwfc = loc_pseudo->nwfc;
+    alloc_upf_wfc_arrays(loc_pseudo, nwfc, ngrid);
+
+    char chi_tag[64];
+    for (ND_int iw = 0; iw < nwfc; ++iw)
+    {
+        snprintf(chi_tag, sizeof(chi_tag), "PP_CHI.%lld", (long long)(iw + 1));
+        ezxml_t chi = ezxml_get(pswfc, chi_tag, -1);
+        if (chi == NULL)
+        {
+            chi = ezxml_get(pswfc, "PP_CHI", (int)iw, -1);
+        }
+        if (chi == NULL)
+        {
+            error_msg("Error reading PP_CHI entry in UPF-2 PP_PSWFC");
+        }
+
+        const char* attr_l = ezxml_attr(chi, "l");
+        if (!attr_l)
+        {
+            error_msg("Missing angular momentum attribute in UPF-2 PP_CHI");
+        }
+        loc_pseudo->wfc_l[iw] = atoi(attr_l);
+
+        const char* attr_occ = ezxml_attr(chi, "occupation");
+        loc_pseudo->wfc_occ[iw] = attr_occ ? atof(attr_occ) : 0.0;
+
+        const char* attr_label = ezxml_attr(chi, "label");
+        if (attr_label)
+        {
+            strlcpy_custom(loc_pseudo->wfc_label + iw * 16, attr_label, 16);
+            normalize_orbital_label(loc_pseudo->wfc_label + iw * 16);
+        }
+
+        ND_int chi_size = ngrid;
+        const char* attr_size = ezxml_attr(chi, "size");
+        if (attr_size)
+        {
+            chi_size = atoll(attr_size);
+        }
+        if (chi_size <= 0 || chi_size > ngrid)
+        {
+            error_msg("Invalid PP_CHI size in UPF-2 pseudo potential file");
+        }
+        loc_pseudo->wfc_ngrid[iw] = chi_size;
+
+        if (parse_floats_from_string(chi->txt, loc_pseudo->wfc_chi + iw * ngrid,
+                                     chi_size) != chi_size)
+        {
+            error_msg("Parsing atomic wavefunction data from UPF-2 failed");
+        }
+    }
+
+    if (loc_pseudo->has_so)
+    {
+        ezxml_t spin_orb = ezxml_get(upfFP, "PP_SPIN_ORB", -1);
+        if (spin_orb)
+        {
+            for (ND_int iw = 0; iw < nwfc; ++iw)
+            {
+                snprintf(chi_tag, sizeof(chi_tag), "PP_RELWFC.%lld",
+                         (long long)(iw + 1));
+                ezxml_t relwfc = ezxml_get(spin_orb, chi_tag, -1);
+                if (relwfc)
+                {
+                    const char* attr_j = ezxml_attr(relwfc, "jchi");
+                    if (attr_j)
+                    {
+                        loc_pseudo->wfc_j[iw] = atof(attr_j);
+                    }
+                }
+            }
+        }
+    }
+}
+
+static void parse_upf1_pswfc(ezxml_t upfFP, struct local_pseudo* loc_pseudo,
+                             const ND_int nwfc)
+{
+    if (nwfc <= 0)
+    {
+        return;
+    }
+
+    ezxml_t pswfc = ezxml_get(upfFP, "PP_PSWFC", -1);
+    if (pswfc == NULL)
+    {
+        error_msg("Reading PP_PSWFC from UPF-1 pseudo potential file failed");
+    }
+
+    const ND_int ngrid = loc_pseudo->ngrid;
+    alloc_upf_wfc_arrays(loc_pseudo, nwfc, ngrid);
+
+    const char* ptr = pswfc->txt;
+    if (!ptr)
+    {
+        error_msg("Empty PP_PSWFC in UPF-1 pseudo potential file");
+    }
+
+    for (ND_int iw = 0; iw < nwfc; ++iw)
+    {
+        while (*ptr != '\0' && isspace((unsigned char)*ptr))
+        {
+            ++ptr;
+        }
+        if (*ptr == '\0')
+        {
+            error_msg("Unexpected EOF in UPF-1 PP_PSWFC header");
+        }
+
+        const char* line_end = strchr(ptr, '\n');
+        size_t line_len = line_end ? (size_t)(line_end - ptr) : strlen(ptr);
+        char line_buf[256];
+        size_t copy_len =
+            line_len < sizeof(line_buf) - 1 ? line_len : sizeof(line_buf) - 1;
+        memcpy(line_buf, ptr, copy_len);
+        line_buf[copy_len] = '\0';
+
+        char wfc_lbl[16] = "";
+        int lval = -1;
+        double occ_val = 0.0;
+        if (sscanf(line_buf, "%15s %d %lf", wfc_lbl, &lval, &occ_val) < 2)
+        {
+            error_msg("Error parsing orbital header line in UPF-1 PP_PSWFC");
+        }
+        strlcpy_custom(loc_pseudo->wfc_label + iw * 16, wfc_lbl, 16);
+        normalize_orbital_label(loc_pseudo->wfc_label + iw * 16);
+        loc_pseudo->wfc_l[iw] = lval;
+        loc_pseudo->wfc_occ[iw] = occ_val;
+        loc_pseudo->wfc_ngrid[iw] = ngrid;
+
+        if (!line_end)
+        {
+            error_msg("Unexpected end of UPF-1 PP_PSWFC block");
+        }
+        ptr = line_end + 1;
+
+        ELPH_float* chi_ptr = loc_pseudo->wfc_chi + iw * ngrid;
+        for (ND_int ir = 0; ir < ngrid; ++ir)
+        {
+            char* endptr = NULL;
+            double val = strtod(ptr, &endptr);
+            if (endptr == ptr)
+            {
+                error_msg("Parsing atomic wavefunction data from UPF-1 failed");
+            }
+            chi_ptr[ir] = val;
+            ptr = endptr;
+        }
+    }
+
+    ezxml_t addinfo = ezxml_get(upfFP, "PP_ADDINFO", -1);
+    if (addinfo && addinfo->txt)
+    {
+        const char* aptr = addinfo->txt;
+        bool valid_addinfo = true;
+        for (ND_int iw = 0; iw < nwfc; ++iw)
+        {
+            while (*aptr != '\0' && isspace((unsigned char)*aptr))
+            {
+                ++aptr;
+            }
+            const char* line_end = strchr(aptr, '\n');
+            size_t line_len =
+                line_end ? (size_t)(line_end - aptr) : strlen(aptr);
+            char line_buf[256];
+            size_t copy_len = line_len < sizeof(line_buf) - 1
+                                  ? line_len
+                                  : sizeof(line_buf) - 1;
+            memcpy(line_buf, aptr, copy_len);
+            line_buf[copy_len] = '\0';
+
+            char lbl_tmp[16] = "";
+            int nchi_tmp = 0;
+            int lchi_tmp = 0;
+            double jchi_tmp = 0.0;
+            double oc_tmp = 0.0;
+            if (sscanf(line_buf, "%15s %d %d %lf %lf", lbl_tmp, &nchi_tmp,
+                       &lchi_tmp, &jchi_tmp, &oc_tmp) >= 4)
+            {
+                loc_pseudo->wfc_j[iw] = jchi_tmp;
+            }
+            else
+            {
+                valid_addinfo = false;
+                break;
+            }
+            if (!line_end)
+            {
+                break;
+            }
+            aptr = line_end + 1;
+        }
+        loc_pseudo->has_so = valid_addinfo;
+    }
 }
 
 // ===================================================================================
@@ -97,10 +364,31 @@ static void parse_upf2(FILE* fp, struct local_pseudo* loc_pseudo)
     {
         error_msg("Reading pseudo_type from pseudo potential file failed");
     }
-    if (strcmp(xml_attr, "NC"))
+    if (strcmp(xml_attr, "NC") && strcmp(xml_attr, "SL") &&
+        strcmp(xml_attr, "NCPP"))
     {
         error_msg("Pseudo potential is not norm conserving");
     }
+
+    xml_attr = ezxml_attr(header, "is_ultrasoft");
+    if (xml_attr && (xml_attr[0] == 'T' || xml_attr[0] == 't'))
+    {
+        error_msg("Pseudo potential is ultrasoft (only NC supported)");
+    }
+
+    xml_attr = ezxml_attr(header, "is_paw");
+    if (xml_attr && (xml_attr[0] == 'T' || xml_attr[0] == 't'))
+    {
+        error_msg("Pseudo potential is PAW (only NC supported)");
+    }
+
+    xml_attr = ezxml_attr(header, "has_so");
+    loc_pseudo->has_so =
+        (xml_attr && (xml_attr[0] == 'T' || xml_attr[0] == 't'));
+
+    xml_attr = ezxml_attr(header, "number_of_wfc");
+    ND_int nwfc = xml_attr ? atoll(xml_attr) : 0;
+    loc_pseudo->nwfc = nwfc;
 
     /* Parse mesh grid*/
     ezxml_t mesh = ezxml_get(upfFP, "PP_MESH", 0, "PP_R", -1);
@@ -149,6 +437,8 @@ static void parse_upf2(FILE* fp, struct local_pseudo* loc_pseudo)
     {
         error_msg("Parsing Rab from upf-2 failed");
     }
+
+    parse_upf2_pswfc(upfFP, loc_pseudo);
 
     ezxml_free(upfFP);
 }
@@ -211,6 +501,15 @@ static void parse_upf1(FILE* fp, struct local_pseudo* loc_pseudo)
     tmp_token = strtok(xml_buf, " ");
 
     sscanf(tmp_token, "%d", &ngrid);
+
+    long long nwfc_ll = 0;
+    if (fgets(xml_buf, 1000, fp))
+    {
+        sscanf(xml_buf, "%lld", &nwfc_ll);
+    }
+    ND_int nwfc = (ND_int)nwfc_ll;
+    loc_pseudo->has_so = false;
+    loc_pseudo->nwfc = nwfc;
 
     free(xml_buf);
     xml_buf = NULL;
@@ -301,6 +600,8 @@ static void parse_upf1(FILE* fp, struct local_pseudo* loc_pseudo)
     {
         error_msg("Parsing Rab from upf-1 failed");
     }
+
+    parse_upf1_pswfc(upfFP, loc_pseudo, nwfc);
 
     ezxml_free(upfFP);
     free(xml_buf);

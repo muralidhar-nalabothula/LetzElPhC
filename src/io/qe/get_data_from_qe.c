@@ -9,6 +9,7 @@
 #include "common/cwalk/cwalk.h"
 #include "common/dtypes.h"
 #include "common/error.h"
+#include "common/init_dtypes.h"
 #include "common/numerical_func.h"
 #include "common/parallel.h"
 #include "elphC.h"
@@ -374,8 +375,22 @@ void get_data_from_qe(struct Lattice* lattice, struct Phonon* phonon,
     // Read local part of pseudo information
     pseudo->loc_pseudo = malloc(pseudo->ntype * sizeof(struct local_pseudo));
     CHECK_ALLOC(pseudo->loc_pseudo);
+    for (ND_int itype = 0; itype < pseudo->ntype; ++itype)
+    {
+        init_local_pseudo_type(pseudo->loc_pseudo + itype);
+    }
+
+    char* hub_labels = NULL;
     if (Comm->commW_rank == 0)
     {
+        hub_labels = calloc((size_t)pseudo->ntype * 16, sizeof(char));
+        CHECK_ALLOC(hub_labels);
+
+        cwk_path_join(ph_save_dir, "data-file-schema.xml", tmp_buffer,
+                      temp_str_len);
+        parse_qexml_hubbard(tmp_buffer, pseudo->ntype, pseudo->hubbard,
+                            hub_labels);
+
         for (ND_int itype = 0; itype < pseudo->ntype; ++itype)
         {
             cwk_path_join(ph_save_dir, pseudo_pots[itype], tmp_buffer,
@@ -386,8 +401,48 @@ void get_data_from_qe(struct Lattice* lattice, struct Phonon* phonon,
         }
         free(pseudo_pots);
         pseudo_pots = NULL;
+
+        // Match Hubbard manifold label for each Hubbard species to its UPF
+        // atomic orbital index (following QE's offset_atom_wfc).
+        struct Hubbard* hub = pseudo->hubbard;
+        if (hub->is_hubbard)
+        {
+            for (ND_int itype = 0; itype < pseudo->ntype; ++itype)
+            {
+                if (!hub->species_has_hubbard[itype])
+                {
+                    continue;
+                }
+                const struct local_pseudo* lp = pseudo->loc_pseudo + itype;
+                const char* target_lbl = hub_labels + itype * 16;
+                int matched_idx = -1;
+                for (ND_int iw = 0; iw < lp->nwfc; ++iw)
+                {
+                    if (lp->wfc_occ[iw] >= 0.0 &&
+                        lp->wfc_l[iw] == hub->l[itype] &&
+                        strcmp(lp->wfc_label + iw * 16, target_lbl) == 0)
+                    {
+                        matched_idx = (int)iw;
+                    }
+                }
+                if (matched_idx < 0)
+                {
+                    error_msg(
+                        "Requested Hubbard orbital not found in UPF PP_PSWFC");
+                }
+                hub->upf_wfc_idx[itype] = matched_idx;
+            }
+        }
+        free(hub_labels);
+        hub_labels = NULL;
     }
-    // Bcast all the pseudo information
+    else
+    {
+        init_Hubbard_type(pseudo->hubbard);
+    }
+
+    // Bcast all the pseudo and Hubbard information
+    Bcast_hubbard_params(pseudo->hubbard, true, 0, Comm->commW);
     pseudo->ngrid_max = 0;
     for (ND_int itype = 0; itype < pseudo->ntype; ++itype)
     {

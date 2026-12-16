@@ -5,11 +5,13 @@ This file contains function that parses data-file-schema.xml file
 #include <ctype.h>
 #include <math.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "common/constants.h"
 #include "common/error.h"
+#include "common/init_dtypes.h"
 #include "common/string_func.h"
 #include "elphC.h"
 #include "io/ezxml/ezxml.h"
@@ -638,6 +640,322 @@ void parse_qexml(const char* xml_file, ND_int* natoms, ELPH_float* lat_vec,
     }
     free(atom_type_symbol);
     free(tmp_read);
+    ezxml_free(qexml);
+    fclose(fp);
+}
+
+static void trim_ws_copy(const char* src, char* dest, size_t dest_size)
+{
+    if (!src || !dest || dest_size == 0)
+    {
+        return;
+    }
+    while (*src != '\0' && isspace((unsigned char)*src))
+    {
+        ++src;
+    }
+    size_t len = strlen(src);
+    while (len > 0 && isspace((unsigned char)src[len - 1]))
+    {
+        --len;
+    }
+    if (len >= dest_size)
+    {
+        len = dest_size - 1;
+    }
+    memcpy(dest, src, len);
+    dest[len] = '\0';
+}
+
+static int parse_hubbard_shell_label(const char* label, int* n_out, int* l_out,
+                                     char* norm_label)
+{
+    char buf[16];
+    trim_ws_copy(label, buf, sizeof(buf));
+    size_t len = strlen(buf);
+    if (len < 2)
+    {
+        return -1;
+    }
+    char c_l = (char)tolower((unsigned char)buf[len - 1]);
+    int l = -1;
+    if (c_l == 's')
+    {
+        l = 0;
+    }
+    else if (c_l == 'p')
+    {
+        l = 1;
+    }
+    else if (c_l == 'd')
+    {
+        l = 2;
+    }
+    else if (c_l == 'f')
+    {
+        l = 3;
+    }
+    else
+    {
+        return -1;
+    }
+    buf[len - 1] = '\0';
+    int n = atoi(buf);
+    if (n <= 0)
+    {
+        return -1;
+    }
+    *n_out = n;
+    *l_out = l;
+    if (norm_label)
+    {
+        snprintf(norm_label, 16, "%d%c", n, (char)toupper((unsigned char)c_l));
+    }
+    return 0;
+}
+
+static ND_int find_species_index_xml(const char* name,
+                                     const char* species_names, ND_int ntype)
+{
+    char target[32];
+    trim_ws_copy(name, target, sizeof(target));
+    for (ND_int it = 0; it < ntype; ++it)
+    {
+        if (strcmp(target, species_names + it * 16) == 0)
+        {
+            return it;
+        }
+    }
+    return -1;
+}
+
+void parse_qexml_hubbard(const char* xml_file, ND_int ntype,
+                         struct Hubbard* hubbard, char* hub_labels)
+{
+    init_Hubbard_type(hubbard);
+    hubbard->ntype = ntype;
+
+    if (hub_labels)
+    {
+        memset(hub_labels, 0, (size_t)ntype * 16);
+    }
+
+    FILE* fp = fopen(xml_file, "r");
+    if (fp == NULL)
+    {
+        error_msg("Error opening data-file-schema.xml file");
+    }
+
+    ezxml_t qexml = ezxml_parse_fp(fp);
+    if (qexml == NULL)
+    {
+        error_msg("Error parsing data-file-schema.xml file");
+    }
+
+    ezxml_t noinv_xml =
+        ezxml_get(qexml, "input", 0, "symmetry_flags", 0, "noinv", -1);
+    if (noinv_xml && noinv_xml->txt)
+    {
+        char tmp_noinv[32];
+        trim_ws_copy(noinv_xml->txt, tmp_noinv, sizeof(tmp_noinv));
+        lowercase_str(tmp_noinv);
+        if (strcmp(tmp_noinv, "true") == 0)
+        {
+            hubbard->noinv = true;
+        }
+    }
+
+    ezxml_t dftu_xml = ezxml_get(qexml, "output", 0, "dft", 0, "dftU", -1);
+    if (!dftu_xml)
+    {
+        hubbard->is_hubbard = false;
+        ezxml_free(qexml);
+        fclose(fp);
+        return;
+    }
+
+    hubbard->is_hubbard = true;
+
+    ezxml_t kind_xml = ezxml_get(dftu_xml, "lda_plus_u_kind", -1);
+    if (!kind_xml || !kind_xml->txt)
+    {
+        error_msg("Missing lda_plus_u_kind in data-file-schema.xml");
+    }
+    hubbard->lda_plus_u_kind = atoi(kind_xml->txt);
+    if (hubbard->lda_plus_u_kind != 0)
+    {
+        error_msg("Only DFT+U (lda_plus_u_kind = 0) is supported");
+    }
+
+    ezxml_t proj_xml = ezxml_get(dftu_xml, "U_projection_type", -1);
+    if (!proj_xml || !proj_xml->txt)
+    {
+        error_msg("Missing U_projection_type in data-file-schema.xml");
+    }
+    trim_ws_copy(proj_xml->txt, hubbard->proj_type, sizeof(hubbard->proj_type));
+    lowercase_str(hubbard->proj_type);
+    if (strcmp(hubbard->proj_type, "atomic") != 0)
+    {
+        error_msg("Only 'atomic' Hubbard_projectors are supported");
+    }
+
+    if (ezxml_get(dftu_xml, "Hubbard_back", -1) != NULL ||
+        ezxml_get(dftu_xml, "Hubbard_V", -1) != NULL ||
+        ezxml_get(dftu_xml, "Hubbard_J", -1) != NULL ||
+        ezxml_get(dftu_xml, "Hubbard_Um", -1) != NULL)
+    {
+        error_msg(
+            "Unsupported Hubbard option (DFT+U+V / background / full / "
+            "orbital-resolved) in data-file-schema.xml");
+    }
+
+    ezxml_t atom_specs = ezxml_get(qexml, "output", 0, "atomic_species", -1);
+    if (!atom_specs)
+    {
+        error_msg("Error reading atomic_species from data-file-schema.xml");
+    }
+    char* species_names = calloc((size_t)ntype * 16, sizeof(char));
+    CHECK_ALLOC(species_names);
+    for (ND_int it = 0; it < ntype; ++it)
+    {
+        ezxml_t sp = ezxml_get(atom_specs, "species", (int)it, "");
+        const char* sname = sp ? ezxml_attr(sp, "name") : NULL;
+        if (!sname)
+        {
+            error_msg("Error reading species name from data-file-schema.xml");
+        }
+        trim_ws_copy(sname, species_names + it * 16, 16);
+    }
+
+    hubbard->species_has_hubbard = calloc((size_t)ntype, sizeof(bool));
+    CHECK_ALLOC(hubbard->species_has_hubbard);
+    hubbard->U = calloc((size_t)ntype, sizeof(ELPH_float));
+    CHECK_ALLOC(hubbard->U);
+    hubbard->J0 = calloc((size_t)ntype, sizeof(ELPH_float));
+    CHECK_ALLOC(hubbard->J0);
+    hubbard->effU = calloc((size_t)ntype, sizeof(ELPH_float));
+    CHECK_ALLOC(hubbard->effU);
+    hubbard->n = malloc((size_t)ntype * sizeof(int));
+    CHECK_ALLOC(hubbard->n);
+    hubbard->l = malloc((size_t)ntype * sizeof(int));
+    CHECK_ALLOC(hubbard->l);
+    hubbard->upf_wfc_idx = malloc((size_t)ntype * sizeof(int));
+    CHECK_ALLOC(hubbard->upf_wfc_idx);
+
+    for (ND_int it = 0; it < ntype; ++it)
+    {
+        hubbard->n[it] = -1;
+        hubbard->l[it] = -1;
+        hubbard->upf_wfc_idx[it] = -1;
+    }
+
+    for (ezxml_t hu = ezxml_child(dftu_xml, "Hubbard_U"); hu;
+         hu = ezxml_next(hu))
+    {
+        const char* sp = ezxml_attr(hu, "specie");
+        const char* lbl = ezxml_attr(hu, "label");
+        if (!sp || !lbl || !hu->txt)
+        {
+            continue;
+        }
+        ND_int it = find_species_index_xml(sp, species_names, ntype);
+        if (it < 0)
+        {
+            error_msg("Unknown species in Hubbard_U of data-file-schema.xml");
+        }
+        // QE XML stores energies in Hartree; LetzElPhC uses Rydberg
+        ELPH_float val_ry = ELPH_e2 * (ELPH_float)atof(hu->txt);
+        int n_orb = -1;
+        int l_orb = -1;
+        char norm_lbl[16] = "";
+        if (parse_hubbard_shell_label(lbl, &n_orb, &l_orb, norm_lbl) != 0)
+        {
+            error_msg("Invalid Hubbard orbital label in data-file-schema.xml");
+        }
+        hubbard->U[it] = val_ry;
+        hubbard->n[it] = n_orb;
+        hubbard->l[it] = l_orb;
+        if (val_ry != 0.0)
+        {
+            hubbard->species_has_hubbard[it] = true;
+        }
+        if (hub_labels)
+        {
+            strlcpy_custom(hub_labels + it * 16, norm_lbl, 16);
+        }
+    }
+
+    for (ezxml_t hj0 = ezxml_child(dftu_xml, "Hubbard_J0"); hj0;
+         hj0 = ezxml_next(hj0))
+    {
+        const char* sp = ezxml_attr(hj0, "specie");
+        const char* lbl = ezxml_attr(hj0, "label");
+        if (!sp || !hj0->txt)
+        {
+            continue;
+        }
+        ND_int it = find_species_index_xml(sp, species_names, ntype);
+        if (it < 0)
+        {
+            error_msg("Unknown species in Hubbard_J0 of data-file-schema.xml");
+        }
+        ELPH_float val_ry = ELPH_e2 * (ELPH_float)atof(hj0->txt);
+        hubbard->J0[it] = val_ry;
+        if (val_ry != 0.0)
+        {
+            hubbard->species_has_hubbard[it] = true;
+            if (hubbard->l[it] < 0 && lbl)
+            {
+                int n_orb = -1;
+                int l_orb = -1;
+                char norm_lbl[16] = "";
+                if (parse_hubbard_shell_label(lbl, &n_orb, &l_orb, norm_lbl) !=
+                    0)
+                {
+                    error_msg(
+                        "Invalid Hubbard_J0 orbital label in "
+                        "data-file-schema.xml");
+                }
+                hubbard->n[it] = n_orb;
+                hubbard->l[it] = l_orb;
+                if (hub_labels)
+                {
+                    strlcpy_custom(hub_labels + it * 16, norm_lbl, 16);
+                }
+            }
+        }
+    }
+
+    hubbard->lmax = -1;
+    for (ND_int it = 0; it < ntype; ++it)
+    {
+        if (hubbard->species_has_hubbard[it])
+        {
+            if (hubbard->l[it] < 0)
+            {
+                error_msg("Missing Hubbard orbital label for Hubbard species");
+            }
+            if (hubbard->J0[it] != 0.0)
+            {
+                hubbard->effU[it] = hubbard->U[it] - hubbard->J0[it];
+            }
+            else
+            {
+                hubbard->effU[it] = hubbard->U[it];
+            }
+            if (hubbard->l[it] > hubbard->lmax)
+            {
+                hubbard->lmax = hubbard->l[it];
+            }
+        }
+    }
+    hubbard->ldim = (hubbard->lmax >= 0) ? (2 * hubbard->lmax + 1) : 0;
+    if (hubbard->ldim == 0)
+    {
+        hubbard->is_hubbard = false;
+    }
+
+    free(species_names);
     ezxml_free(qexml);
     fclose(fp);
 }

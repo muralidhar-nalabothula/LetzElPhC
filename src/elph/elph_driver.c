@@ -20,6 +20,7 @@ THe starting point for the entire code
 #include "elph.h"
 #include "elphC.h"
 #include "fft/fft.h"
+#include "hubbard/hubbard.h"
 #include "io/io.h"
 #include "io/qe/qe_io.h"
 #include "parser/parser.h"
@@ -107,6 +108,24 @@ void elph_driver(const char* ELPH_input_file, enum ELPH_dft_code dft_code,
     ELPH_float* omega_ph = malloc(sizeof(ELPH_float) * nmodes);
     // buffer for storing phonon freq
     CHECK_ALLOC(omega_ph);
+
+    const bool use_hubbard = kernel->non_loc && pseudo->hubbard->is_hubbard;
+    const bool use_hub_scf =
+        use_hubbard && (kernel->screening == ELPH_DFPT_SCREENING);
+    ELPH_cmplx* dnsbare_cart = NULL;
+    ELPH_cmplx* dnsscf_mode = NULL;
+    if (use_hubbard)
+    {
+        const ND_int dns_len = nmodes * lattice->natom * lattice->nspin *
+                               pseudo->hubbard->ldim * pseudo->hubbard->ldim;
+        dnsbare_cart = malloc(sizeof(ELPH_cmplx) * (size_t)dns_len);
+        CHECK_ALLOC(dnsbare_cart);
+        if (use_hub_scf)
+        {
+            dnsscf_mode = malloc(sizeof(ELPH_cmplx) * (size_t)dns_len);
+            CHECK_ALLOC(dnsscf_mode);
+        }
+    }
 
     int ncid_elph, ncid_dmat, nc_err;
     int varid_eig, varid_elph, varid_omega, varid_dmat;
@@ -209,6 +228,14 @@ void elph_driver(const char* ELPH_input_file, enum ELPH_dft_code dft_code,
                              eigVec, dvscf_read, omega_ph, mpi_comms);
             // qe dvscf only contains dV_Ha + dV_xc, we need to add the local
             // part of pseudo
+            if (use_hubbard)
+            {
+                get_hubbard_dns_qe(input_data->ph_save_dir, iqpt_iBZg, lattice,
+                                   pseudo->hubbard, eigVec, use_hub_scf,
+                                   dnsbare_cart, dnsscf_mode, mpi_comms);
+                symmetrize_dnsbare_qe(phonon->qpts_iBZ + iqpt_iBZg * 3, lattice,
+                                      phonon, pseudo, dnsbare_cart);
+            }
         }
         else
         {
@@ -287,7 +314,8 @@ void elph_driver(const char* ELPH_input_file, enum ELPH_dft_code dft_code,
         compute_and_write_elphq(wfcs, lattice, pseudo, phonon, iqpt_iBZg,
                                 eigVec, dVscf, ncid_elph, varid_elph, ncid_dmat,
                                 varid_dmat, kernel->non_loc,
-                                input_data->kminusq, mpi_comms);
+                                input_data->kminusq, dnsbare_cart, dnsscf_mode,
+                                use_hub_scf, mpi_comms);
     }
 
     free(eig_Sq);
@@ -333,6 +361,8 @@ void elph_driver(const char* ELPH_input_file, enum ELPH_dft_code dft_code,
 
     int World_rank_tmp = mpi_comms->commW_rank;
     // ELPH_cmplx Ry2Ha = pow(2,-1.5);
+    free(dnsscf_mode);
+    free(dnsbare_cart);
     free(omega_ph);
     free(eigVec);
     free(dVscf);

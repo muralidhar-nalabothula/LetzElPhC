@@ -21,6 +21,7 @@
 #include "common/parallel.h"
 #include "dvloc/dvloc.h"
 #include "elphC.h"
+#include "hubbard/hubbard.h"
 #include "io.h"
 #include "io/qe/qe_io.h"
 #include "mpi_bcast.h"
@@ -616,6 +617,34 @@ void read_and_alloc_save_data(char* SAVEdir, const struct ELPH_MPI_Comms* Comm,
 
     // compute f-coeffs for SOC
     alloc_and_Compute_f_Coeff(lattice, pseudo);
+
+    if (pseudo->hubbard->is_hubbard)
+    {
+        if (lattice->nspinor != 1)
+        {
+            error_msg(
+                "DFT+U Hubbard electron-phonon currently supports only "
+                "collinear (nspinor == 1) calculations.");
+        }
+        const ND_int ns_size = lattice->natom * lattice->nspin *
+                               pseudo->hubbard->ldim * pseudo->hubbard->ldim;
+        if (Comm->commW_rank == 0)
+        {
+            cwk_path_join(ph_save_dir, "occup.txt", temp_str, temp_str_len);
+            read_occup_txt_qe(temp_str, lattice, pseudo->hubbard);
+        }
+        else
+        {
+            free(pseudo->hubbard->ns);
+            pseudo->hubbard->ns = malloc((size_t)ns_size * sizeof(ELPH_float));
+            CHECK_ALLOC(pseudo->hubbard->ns);
+        }
+        mpi_error = MPI_Bcast(pseudo->hubbard->ns, ns_size, ELPH_MPI_float, 0,
+                              Comm->commW);
+        MPI_error_msg(mpi_error);
+
+        create_atwfc_table(wfc_temp, lattice, pseudo, true, Comm);
+    }
 
     // in the end compute the Vlocg table
     //// first find the qmax for vloc table

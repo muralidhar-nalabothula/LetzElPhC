@@ -50,6 +50,25 @@ void get_dvscf_dyn_qe(const char* ph_save_dir, struct Lattice* lattice,
                       ND_int iq_BZ, ELPH_cmplx* eig, ELPH_cmplx* dvscf,
                       ELPH_float* omega_ph, const struct ELPH_MPI_Comms* Comm);
 
+void parse_qexml_hubbard(const char* xml_file, ND_int ntype,
+                         struct Hubbard* hubbard, char* hub_labels);
+
+void read_occup_txt_qe(const char* occup_file, const struct Lattice* lattice,
+                       struct Hubbard* hubbard);
+
+void read_dnsbare_qe(const char* dnsbare_file, const struct Lattice* lattice,
+                     const struct Hubbard* hubbard, ELPH_cmplx* dnsbare_cart);
+
+void read_dnsscf_qe(const char* dnsscf_file, const struct Lattice* lattice,
+                    const struct Hubbard* hubbard, const ELPH_cmplx* eig,
+                    const ELPH_cmplx* pats, ELPH_cmplx* dnsscf_mode);
+
+void get_hubbard_dns_qe(const char* ph_save_dir, ND_int iq_BZ,
+                        struct Lattice* lattice, const struct Hubbard* hubbard,
+                        const ELPH_cmplx* eigVec, bool read_scf,
+                        ELPH_cmplx* dnsbare_cart, ELPH_cmplx* dnsscf_mode,
+                        const struct ELPH_MPI_Comms* Comm);
+
 // write functions
 void write_dvscf_qe(const char* dvscf_file, struct Lattice* lattice,
                     const ELPH_cmplx* dvscf_in, MPI_Comm commK);
