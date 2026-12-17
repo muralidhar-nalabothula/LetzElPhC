@@ -3,6 +3,7 @@ This file contains function that parses data-file-schema.xml file
 */
 
 #include <ctype.h>
+#include <limits.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -677,7 +678,7 @@ static int parse_hubbard_shell_label(const char* label, int* n_out, int* l_out,
     {
         return -1;
     }
-    char c_l = (char)tolower((unsigned char)buf[len - 1]);
+    char c_l = tolower((unsigned char)buf[len - 1]);
     int l = -1;
     if (c_l == 's')
     {
@@ -709,7 +710,7 @@ static int parse_hubbard_shell_label(const char* label, int* n_out, int* l_out,
     *l_out = l;
     if (norm_label)
     {
-        snprintf(norm_label, 16, "%d%c", n, (char)toupper((unsigned char)c_l));
+        snprintf(norm_label, 16, "%d%c", n, toupper((unsigned char)c_l));
     }
     return 0;
 }
@@ -737,7 +738,7 @@ void parse_qexml_hubbard(const char* xml_file, ND_int ntype,
 
     if (hub_labels)
     {
-        memset(hub_labels, 0, (size_t)ntype * 16);
+        memset(hub_labels, 0, sizeof(char) * ntype * 16);
     }
 
     FILE* fp = fopen(xml_file, "r");
@@ -814,11 +815,12 @@ void parse_qexml_hubbard(const char* xml_file, ND_int ntype,
     {
         error_msg("Error reading atomic_species from data-file-schema.xml");
     }
-    char* species_names = calloc((size_t)ntype * 16, sizeof(char));
+    CHECK_OVERFLOW_ERROR(ntype, INT_MAX);
+    char* species_names = calloc(ntype * 16, sizeof(char));
     CHECK_ALLOC(species_names);
-    for (ND_int it = 0; it < ntype; ++it)
+    for (int it = 0; it < ntype; ++it)
     {
-        ezxml_t sp = ezxml_get(atom_specs, "species", (int)it, "");
+        ezxml_t sp = ezxml_get(atom_specs, "species", it, "");
         const char* sname = sp ? ezxml_attr(sp, "name") : NULL;
         if (!sname)
         {
@@ -827,26 +829,26 @@ void parse_qexml_hubbard(const char* xml_file, ND_int ntype,
         trim_ws_copy(sname, species_names + it * 16, 16);
     }
 
-    hubbard->species_has_hubbard = calloc((size_t)ntype, sizeof(bool));
+    hubbard->species_has_hubbard = calloc(ntype, sizeof(bool));
     CHECK_ALLOC(hubbard->species_has_hubbard);
-    hubbard->U = calloc((size_t)ntype, sizeof(ELPH_float));
+    hubbard->U = calloc(ntype, sizeof(ELPH_float));
     CHECK_ALLOC(hubbard->U);
-    hubbard->J0 = calloc((size_t)ntype, sizeof(ELPH_float));
+    hubbard->J0 = calloc(ntype, sizeof(ELPH_float));
     CHECK_ALLOC(hubbard->J0);
-    hubbard->effU = calloc((size_t)ntype, sizeof(ELPH_float));
+    hubbard->effU = calloc(ntype, sizeof(ELPH_float));
     CHECK_ALLOC(hubbard->effU);
-    hubbard->n = malloc((size_t)ntype * sizeof(int));
+    hubbard->n = malloc(sizeof(int) * ntype);
     CHECK_ALLOC(hubbard->n);
-    hubbard->l = malloc((size_t)ntype * sizeof(int));
+    hubbard->l = malloc(sizeof(int) * ntype);
     CHECK_ALLOC(hubbard->l);
-    hubbard->upf_wfc_idx = malloc((size_t)ntype * sizeof(int));
-    CHECK_ALLOC(hubbard->upf_wfc_idx);
+    hubbard->upf_proj_idx = malloc(sizeof(int) * ntype);
+    CHECK_ALLOC(hubbard->upf_proj_idx);
 
     for (ND_int it = 0; it < ntype; ++it)
     {
         hubbard->n[it] = -1;
         hubbard->l[it] = -1;
-        hubbard->upf_wfc_idx[it] = -1;
+        hubbard->upf_proj_idx[it] = -1;
     }
 
     for (ezxml_t hu = ezxml_child(dftu_xml, "Hubbard_U"); hu;
@@ -864,7 +866,7 @@ void parse_qexml_hubbard(const char* xml_file, ND_int ntype,
             error_msg("Unknown species in Hubbard_U of data-file-schema.xml");
         }
         // QE XML stores energies in Hartree; LetzElPhC uses Rydberg
-        ELPH_float val_ry = ELPH_e2 * (ELPH_float)atof(hu->txt);
+        ELPH_float val_ry = ELPH_e2 * atof(hu->txt);
         int n_orb = -1;
         int l_orb = -1;
         char norm_lbl[16] = "";
@@ -899,7 +901,7 @@ void parse_qexml_hubbard(const char* xml_file, ND_int ntype,
         {
             error_msg("Unknown species in Hubbard_J0 of data-file-schema.xml");
         }
-        ELPH_float val_ry = ELPH_e2 * (ELPH_float)atof(hj0->txt);
+        ELPH_float val_ry = ELPH_e2 * atof(hj0->txt);
         hubbard->J0[it] = val_ry;
         if (val_ry != 0.0)
         {

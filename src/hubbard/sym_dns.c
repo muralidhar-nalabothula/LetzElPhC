@@ -8,6 +8,7 @@
 #include "common/dtypes.h"
 #include "common/error.h"
 #include "common/numerical_func.h"
+#include "common/radial_proj.h"
 #include "elphC.h"
 #include "hubbard.h"
 
@@ -26,7 +27,7 @@ static bool is_crys_integer(const ELPH_float* vec_crys, const ELPH_float tol)
 static bool invert_real_matrix(const int n, double* mat)
 {
     // Gauss-Jordan elimination with partial pivoting (n <= 2*lmax+1).
-    double* aug = calloc((size_t)n * (size_t)n, sizeof(double));
+    double* aug = calloc(sizeof(double) * n * n, 1);
     CHECK_ALLOC(aug);
     for (int i = 0; i < n; ++i)
     {
@@ -92,7 +93,7 @@ static bool invert_real_matrix(const int n, double* mat)
         }
     }
 
-    memcpy(mat, aug, (size_t)n * (size_t)n * sizeof(double));
+    memcpy(mat, aug, sizeof(double) * n * n);
     free(aug);
     return true;
 }
@@ -110,7 +111,7 @@ static void init_sphere_points_and_yinv(const int l, ELPH_float* pts_out,
         return;
     }
 
-    double* y_mat = malloc((size_t)nlm * (size_t)nlm * sizeof(double));
+    double* y_mat = malloc(sizeof(double) * nlm * nlm);
     CHECK_ALLOC(y_mat);
 
     bool ok = false;
@@ -119,28 +120,27 @@ static void init_sphere_points_and_yinv(const int l, ELPH_float* pts_out,
     {
         for (int n = 0; n < nlm; ++n)
         {
-            const double z = 0.91 * (1.0 - 2.0 * (n + 0.5) / (double)nlm);
+            const double z = 0.91 * (1.0 - 2.0 * (n + 0.5) / nlm);
             const double rxy = sqrt(1.0 - z * z);
             const double phi =
                 2.0 * 3.14159265358979323846 * ((n + 0.5) / golden) +
-                0.37 * (double)attempt + 0.13 * sin(2.1 * (double)n + 0.5);
-            pts_out[3 * n + 0] = (ELPH_float)(rxy * cos(phi));
-            pts_out[3 * n + 1] = (ELPH_float)(rxy * sin(phi));
-            pts_out[3 * n + 2] = (ELPH_float)z;
+                0.37 * attempt + 0.13 * sin(2.1 * n + 0.5);
+            pts_out[3 * n + 0] = rxy * cos(phi);
+            pts_out[3 * n + 1] = rxy * sin(phi);
+            pts_out[3 * n + 2] = z;
         }
 
         for (int m = 0; m < nlm; ++m)
         {
             for (int n = 0; n < nlm; ++n)
             {
-                y_mat[m * nlm + n] = (double)Ylm_qe(l, m, pts_out + 3 * n);
+                y_mat[m * nlm + n] = Ylm_qe(l, m, pts_out + 3 * n);
             }
         }
 
         if (invert_real_matrix(nlm, y_mat))
         {
-            memcpy(y_orig_inv_out, y_mat,
-                   (size_t)nlm * (size_t)nlm * sizeof(double));
+            memcpy(y_orig_inv_out, y_mat, sizeof(double) * nlm * nlm);
             ok = true;
             break;
         }
@@ -164,7 +164,7 @@ static void compute_dmat_l(const int l, const ELPH_float* rmat,
         return;
     }
 
-    double* y_rot = malloc((size_t)nlm * (size_t)nlm * sizeof(double));
+    double* y_rot = malloc(sizeof(double) * nlm * nlm);
     CHECK_ALLOC(y_rot);
 
     for (int n = 0; n < nlm; ++n)
@@ -173,7 +173,7 @@ static void compute_dmat_l(const int l, const ELPH_float* rmat,
         MatVec3f(rmat, pts + 3 * n, false, r_rot);
         for (int m = 0; m < nlm; ++m)
         {
-            y_rot[m * nlm + n] = (double)Ylm_qe(l, m, r_rot);
+            y_rot[m * nlm + n] = Ylm_qe(l, m, r_rot);
         }
     }
 
@@ -186,13 +186,13 @@ static void compute_dmat_l(const int l, const ELPH_float* rmat,
             {
                 sum += y_rot[m * nlm + n] * y_orig_inv[n * nlm + m0];
             }
-            d_out[m * nlm + m0] = (ELPH_float)sum;
+            d_out[m * nlm + m0] = sum;
         }
     }
 
     free(y_rot);
 
-    // Verify D_l^T * D_l = I (matches QE PW/src/d_matrix.f90 check).
+    // Verify orthogonality D_l^T * D_l = I.
     for (int m1 = 0; m1 < nlm; ++m1)
     {
         for (int m2 = 0; m2 < nlm; ++m2)
@@ -200,8 +200,9 @@ static void compute_dmat_l(const int l, const ELPH_float* rmat,
             double dot = 0.0;
             for (int m = 0; m < nlm; ++m)
             {
-                dot +=
-                    (double)d_out[m * nlm + m1] * (double)d_out[m * nlm + m2];
+                const double d1 = d_out[m * nlm + m1];
+                const double d2 = d_out[m * nlm + m2];
+                dot += d1 * d2;
             }
             const double expected = (m1 == m2) ? 1.0 : 0.0;
             if (fabs(dot - expected) > 1.0e-4)
@@ -245,9 +246,9 @@ static void apply_dns_sym_op(const struct Lattice* lattice,
                     continue;
                 }
 
-                const int l = hub->l[itype];
+                const ND_int l = hub->l[itype];
                 const int nlm = 2 * l + 1;
-                const ELPH_float* dl = d_mats + (size_t)l * ldim * ldim;
+                const ELPH_float* dl = d_mats + l * ldim * ldim;
                 const ND_int nb = irt_op[nah];
 
                 const ELPH_float arg =
@@ -323,11 +324,8 @@ void symmetrize_dnsbare_qe(const ELPH_float* qpt_crys,
                            const struct Pseudo* pseudo,
                            ELPH_cmplx* dnsbare_cart)
 {
-    /**
-     * @brief Symmetrize QE's unsymmetrized dnsbare in Cartesian coordinates
-     * over the small group of q (and -q when present), matching QE's
-     * sym_dns_wrapper + LR_Modules/sym_dns.
-     */
+    // Symmetrize bare dns in Cartesian coordinates over the small group
+    // of q (and -q when time-reversal invariance applies).
     const struct Hubbard* hub = pseudo->hubbard;
     if (!hub || !hub->is_hubbard || lattice->natom <= 0 || hub->ldim <= 0 ||
         hub->lmax < 0 || phonon->nph_sym <= 0)
@@ -347,7 +345,7 @@ void symmetrize_dnsbare_qe(const ELPH_float* qpt_crys,
 
     // Collect spatial symmetries (time_rev == false) forming the small group
     // G_q.
-    ND_int* gq_syms = malloc(sizeof(ND_int) * (size_t)phonon->nph_sym);
+    ND_int* gq_syms = malloc(sizeof(ND_int) * phonon->nph_sym);
     CHECK_ALLOC(gq_syms);
 
     ND_int nsymq = 0;
@@ -377,15 +375,13 @@ void symmetrize_dnsbare_qe(const ELPH_float* qpt_crys,
         error_msg("Empty small group of q in symmetrize_dnsbare_qe");
     }
 
-    // Match QE LR_Modules/smallg_q + set_giq: minus_q holds when time-reversal
-    // is enabled and some op in G_q also satisfies -S q = q + G (2*q in Z^3).
+    // Check inversion/time-reversal partner q -> -q (2*q in Z^3).
     ELPH_float two_q[3] = {2.0 * qpt_crys[0], 2.0 * qpt_crys[1],
                            2.0 * qpt_crys[2]};
     const bool minus_q = (!hub->noinv) && is_crys_integer(two_q, 1.0e-5);
 
     if (nsymq == 1 && !minus_q)
     {
-        // Matches LR_Modules/sym_dns.f90 line 41 early return.
         free(gq_syms);
         return;
     }
@@ -393,7 +389,7 @@ void symmetrize_dnsbare_qe(const ELPH_float* qpt_crys,
     ND_int gq_mq_idx = 0;
     if (minus_q)
     {
-        // Prefer identity symmetry if present in G_q (matches QE irotmq = 1).
+        // Prefer identity symmetry if present in G_q.
         for (ND_int igq = 0; igq < nsymq; ++igq)
         {
             const ELPH_float* R = phonon->ph_syms[gq_syms[igq]].Rmat;
@@ -419,7 +415,7 @@ void symmetrize_dnsbare_qe(const ELPH_float* qpt_crys,
     }
 
     // Identify which angular momenta l need D_l matrices.
-    bool* need_l = calloc((size_t)(lmax + 1), sizeof(bool));
+    bool* need_l = calloc(lmax + 1, sizeof(bool));
     CHECK_ALLOC(need_l);
     for (ND_int it = 0; it < pseudo->ntype; ++it)
     {
@@ -430,28 +426,26 @@ void symmetrize_dnsbare_qe(const ELPH_float* qpt_crys,
     }
 
     // Precompute sphere points and inverse Ylm_orig matrices per active l.
-    ELPH_float* sphere_pts =
-        malloc((size_t)(lmax + 1) * ldim * 3 * sizeof(ELPH_float));
+    ELPH_float* sphere_pts = malloc(sizeof(ELPH_float) * (lmax + 1) * ldim * 3);
     CHECK_ALLOC(sphere_pts);
-    double* y_orig_inv =
-        malloc((size_t)(lmax + 1) * ldim * ldim * sizeof(double));
+    double* y_orig_inv = malloc(sizeof(double) * (lmax + 1) * ldim * ldim);
     CHECK_ALLOC(y_orig_inv);
-    for (int l = 0; l <= lmax; ++l)
+    for (ND_int l = 0; l <= lmax; ++l)
     {
         if (need_l[l])
         {
-            init_sphere_points_and_yinv(l, sphere_pts + (size_t)l * ldim * 3,
-                                        y_orig_inv + (size_t)l * ldim * ldim);
+            init_sphere_points_and_yinv(l, sphere_pts + l * ldim * 3,
+                                        y_orig_inv + l * ldim * ldim);
         }
     }
 
     // Precompute irt, rtau_cart, and D_l matrices for each op in G_q.
-    ND_int* irt = malloc((size_t)nsymq * natom * sizeof(ND_int));
+    ND_int* irt = malloc(sizeof(ND_int) * nsymq * natom);
     CHECK_ALLOC(irt);
-    ELPH_float* rtau = malloc((size_t)nsymq * natom * 3 * sizeof(ELPH_float));
+    ELPH_float* rtau = malloc(sizeof(ELPH_float) * nsymq * natom * 3);
     CHECK_ALLOC(rtau);
     ELPH_float* d_mats =
-        calloc((size_t)nsymq * (lmax + 1) * ldim * ldim, sizeof(ELPH_float));
+        calloc(nsymq * (lmax + 1) * ldim * ldim, sizeof(ELPH_float));
     CHECK_ALLOC(d_mats);
 
     const ELPH_float* atom_pos = lattice->atomic_pos;
@@ -504,30 +498,30 @@ void symmetrize_dnsbare_qe(const ELPH_float* qpt_crys,
             }
         }
 
-        ELPH_float* d_op = d_mats + igq * (size_t)(lmax + 1) * ldim * ldim;
-        for (int l = 0; l <= lmax; ++l)
+        ELPH_float* d_op = d_mats + igq * (lmax + 1) * ldim * ldim;
+        for (ND_int l = 0; l <= lmax; ++l)
         {
             if (need_l[l])
             {
-                compute_dmat_l(l, sym->Rmat, sphere_pts + (size_t)l * ldim * 3,
-                               y_orig_inv + (size_t)l * ldim * ldim,
-                               d_op + (size_t)l * ldim * ldim);
+                compute_dmat_l(l, sym->Rmat, sphere_pts + l * ldim * 3,
+                               y_orig_inv + l * ldim * ldim,
+                               d_op + l * ldim * ldim);
             }
         }
     }
 
     const ND_int dns_len = nmodes * natom * nspin * ldim * ldim;
-    ELPH_cmplx* dnr = calloc((size_t)dns_len, sizeof(ELPH_cmplx));
+    ELPH_cmplx* dnr = calloc(dns_len, sizeof(ELPH_cmplx));
     CHECK_ALLOC(dnr);
-    ELPH_cmplx* dns_work = calloc((size_t)dns_len, sizeof(ELPH_cmplx));
+    ELPH_cmplx* dns_work = calloc(dns_len, sizeof(ELPH_cmplx));
     CHECK_ALLOC(dns_work);
-    ELPH_cmplx* tmp_mat = malloc((size_t)ldim * ldim * sizeof(ELPH_cmplx));
+    ELPH_cmplx* tmp_mat = malloc(sizeof(ELPH_cmplx) * ldim * ldim);
     CHECK_ALLOC(tmp_mat);
 
     const ND_int nspin_ldim2 = nspin * ldim * ldim;
     const ND_int atom_stride = natom * nspin_ldim2;
 
-    // Step 1: Impose m1 <-> m2 symmetry (matches sym_dns.f90 lines 55-68).
+    // Step 1: Symmetrize orbital indices m1 <-> m2 of bare response matrix.
     for (ND_int imode = 0; imode < nmodes; ++imode)
     {
         for (ND_int nah = 0; nah < natom; ++nah)
@@ -561,8 +555,8 @@ void symmetrize_dnsbare_qe(const ELPH_float* qpt_crys,
         const struct symmetry* sym_mq = phonon->ph_syms + gq_syms[gq_mq_idx];
         apply_dns_sym_op(lattice, hub, q_bohr, sym_mq->Rmat,
                          irt + gq_mq_idx * natom, rtau + gq_mq_idx * natom * 3,
-                         d_mats + gq_mq_idx * (size_t)(lmax + 1) * ldim * ldim,
-                         dnr, dns_work, false, true, tmp_mat);
+                         d_mats + gq_mq_idx * (lmax + 1) * ldim * ldim, dnr,
+                         dns_work, false, true, tmp_mat);
 
         for (ND_int idx = 0; idx < dns_len; ++idx)
         {
@@ -571,17 +565,17 @@ void symmetrize_dnsbare_qe(const ELPH_float* qpt_crys,
     }
 
     // Step 3: Average over small group G_q.
-    memset(dns_work, 0, (size_t)dns_len * sizeof(ELPH_cmplx));
+    memset(dns_work, 0, sizeof(ELPH_cmplx) * dns_len);
     for (ND_int igq = 0; igq < nsymq; ++igq)
     {
         const struct symmetry* sym = phonon->ph_syms + gq_syms[igq];
         apply_dns_sym_op(lattice, hub, q_bohr, sym->Rmat, irt + igq * natom,
                          rtau + igq * natom * 3,
-                         d_mats + igq * (size_t)(lmax + 1) * ldim * ldim, dnr,
-                         dns_work, true, false, tmp_mat);
+                         d_mats + igq * (lmax + 1) * ldim * ldim, dnr, dns_work,
+                         true, false, tmp_mat);
     }
 
-    const ELPH_float inv_nsymq = (ELPH_float)1.0 / (ELPH_float)nsymq;
+    const ELPH_float inv_nsymq = 1.0 / nsymq;
     for (ND_int idx = 0; idx < dns_len; ++idx)
     {
         dnsbare_cart[idx] = dns_work[idx] * inv_nsymq;

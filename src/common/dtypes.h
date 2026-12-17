@@ -201,10 +201,19 @@ struct Vloc_table
     // -------------------------------------------------------
 };
 
-struct Atwfc_table
+enum Radial_proj_kind
 {
-    // Interpolation table for atomic wavefunctions in G space
+    RADIAL_PROJ_ATOMIC = 0,
+    RADIAL_PROJ_KB = 1,
+    RADIAL_PROJ_NUM_KINDS = 2
+};
+
+struct Radial_proj_table
+{
+    // Interpolation table for radial projectors/orbitals in G space
     //  -------------------------------------------------------
+    enum Radial_proj_kind kind;
+    // projector kind ("atomic" or "kb")
     ELPH_float qmax;
     // max |k+G| in Bohr^-1
     ELPH_float dq;
@@ -213,17 +222,19 @@ struct Atwfc_table
     // number of points in the interpolation table
     ND_int ntype;
     // number of atomic species
-    ND_int nwfc_max;
-    // maximum number of atomic wavefunctions per species
+    ND_int nchan_max;
+    // maximum number of radial channels per species
     ELPH_float* q_co;
     // |q| grid points in Bohr^-1 (npts_co)
     ELPH_float* fk;
-    // radial FT table (ntype, nwfc_max, npts_co)
-    // = 4*pi/sqrt(volume) * \int r * chi(r) * j_l(qr) dr
+    // radial FT table (ntype, nchan_max, npts_co)
+    // "atomic": 4*pi/sqrt(volume) * \int r * chi(r) * j_l(qr) dr
+    // "kb":     sqrt(|D_l|/2) * 4*pi/sqrt(volume) * \int r * beta(r) * j_l(qr)
+    // dr
     ELPH_float* dfk;
-    // cubic spline derivatives of fk wrt q (ntype, nwfc_max, npts_co)
+    // cubic spline derivatives of fk wrt q (ntype, nchan_max, npts_co)
     bool* tabulated;
-    // (ntype, nwfc_max) flag indicating whether orbital is tabulated
+    // (ntype, nchan_max) flag indicating whether channel is tabulated
     // -------------------------------------------------------
 };
 
@@ -253,8 +264,9 @@ struct Hubbard
     // (ntype) principal quantum number of the Hubbard shell (-1 if unused)
     int* l;
     // (ntype) angular momentum of the Hubbard shell (-1 if unused)
-    int* upf_wfc_idx;
-    // (ntype) orbital index in loc_pseudo[itype].wfc_* (-1 if unused)
+    int* upf_proj_idx;
+    // (ntype) orbital index in
+    // loc_pseudo[itype].radial_proj[RADIAL_PROJ_ATOMIC]
     int lmax;
     // maximum Hubbard angular momentum (-1 if none)
     ND_int ldim;
@@ -265,35 +277,44 @@ struct Hubbard
     // -------------------------------------------------------
 };
 
+struct Radial_proj_set
+{
+    // Generalized per-species storage for UPF radial channels:
+    //   "atomic" -> <PP_PSWFC> orbitals r * R_nl(r)
+    //   "kb"     -> <PP_NONLOCAL> diagonalized projectors r * beta_l(r)
+    ND_int nchan;
+    // number of radial channels
+    int* l;
+    // angular momentum l of each channel (nchan)
+    ND_int* ngrid;
+    // radial mesh length of each channel (nchan)
+    ELPH_float* weight;
+    // channel weight: occupation ("atomic") or KB energy D_l in Ry ("kb")
+    ELPH_float* j;
+    // total angular momentum j if has_so (nchan)
+    char* label;
+    // fixed 16-char slot label for each channel (nchan * 16)
+    ELPH_float* radial;
+    // radial functions on species mesh (nchan, species_ngrid)
+};
+
 struct local_pseudo
 {
-    // contains data about local part and atomic orbitals of pseudo pots
+    // contains data about local part and radial projectors of pseudopotentials
     ELPH_float* Vloc_atomic;
-    // local part of pseudo (ntype)
+    // local part of pseudo (ngrid)
     ELPH_float* r_grid;
-    // radial grid (ntype)
+    // radial grid (ngrid)
     ELPH_float* rab_grid;
-    // derivative of radial grid = (ntype)
+    // derivative of radial grid (ngrid)
     ND_int ngrid;
     // number of points in the grid
     ELPH_float Zval;
-    // number of valance electrons
+    // number of valence electrons
     bool has_so;
     // true if pseudopotential is fully relativistic
-    ND_int nwfc;
-    // number of atomic wavefunctions in UPF PP_PSWFC
-    int* wfc_l;
-    // angular momentum l of each atomic wfc (nwfc)
-    ND_int* wfc_ngrid;
-    // radial mesh length of each atomic wfc (nwfc)
-    ELPH_float* wfc_occ;
-    // occupation of each atomic wfc (nwfc)
-    ELPH_float* wfc_j;
-    // total angular momentum j if has_so (nwfc)
-    char* wfc_label;
-    // fixed 16-char slot label for each atomic wfc (nwfc * 16)
-    ELPH_float* wfc_chi;
-    // radial atomic wavefunctions r * R_nl(r) (nwfc, ngrid)
+    struct Radial_proj_set radial_proj[RADIAL_PROJ_NUM_KINDS];
+    // radial channel sets indexed by enum Radial_proj_kind ("atomic", "kb")
 };
 
 struct Pseudo
@@ -313,8 +334,9 @@ struct Pseudo
     //  (natom_types,l*j) length array of (spin, spin, 2l+1, 2l+1)
     struct Vloc_table vloc_table[1];
     // interpolation table for local potential
-    struct Atwfc_table atwfc_table[1];
-    // interpolation table for atomic wavefunctions
+    struct Radial_proj_table proj_tables[RADIAL_PROJ_NUM_KINDS];
+    // interpolation tables for radial projectors indexed by enum
+    // Radial_proj_kind
     struct Hubbard hubbard[1];
     // DFT+U Hubbard parameters and occupation matrices
     ND_int nltimesj;

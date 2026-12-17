@@ -9,23 +9,42 @@
 #include "common/dtypes.h"
 #include "common/error.h"
 #include "common/numerical_func.h"
+#include "common/radial_proj.h"
 #include "elphC.h"
 #include "hubbard.h"
 #include "wfc/wfc.h"
 
-static void extract_band_component(const ELPH_cmplx* bandbuffer, const int nlm,
-                                   const int comp, const ND_int is,
-                                   const ND_int nspin, const ND_int nbnds,
-                                   ELPH_cmplx* out)
+static void extract_band_component(const ELPH_cmplx* bandbuffer,
+                                   const ND_int nlm, const ND_int comp,
+                                   const ND_int is, const ND_int nspin,
+                                   const ND_int nbnds, ELPH_cmplx* out)
 {
     const ND_int spin_nbnds = nspin * nbnds;
     const ND_int is_offset = is * nbnds;
-    for (int im = 0; im < nlm; ++im)
+    for (ND_int im = 0; im < nlm; ++im)
     {
         const ELPH_cmplx* src =
-            bandbuffer + ((size_t)im * 4 + comp) * spin_nbnds + is_offset;
-        memcpy(out + (size_t)im * nbnds, src,
-               (size_t)nbnds * sizeof(ELPH_cmplx));
+            bandbuffer + (im * 4 + comp) * spin_nbnds + is_offset;
+        memcpy(out + im * nbnds, src, sizeof(ELPH_cmplx) * nbnds);
+    }
+}
+
+static void build_hubbard_dv_matrix(const ELPH_cmplx* dns_atom_base,
+                                    const ND_int is, const ND_int op_spin,
+                                    const ND_int nlm, const ND_int ldim,
+                                    const ELPH_float effU, const ELPH_float J0,
+                                    ELPH_cmplx* m_nlm)
+{
+    const ELPH_cmplx* d_is = dns_atom_base + is * ldim * ldim;
+    const ELPH_cmplx* d_op = dns_atom_base + op_spin * ldim * ldim;
+
+    for (ND_int m1 = 0; m1 < nlm; ++m1)
+    {
+        for (ND_int m2 = 0; m2 < nlm; ++m2)
+        {
+            m_nlm[m1 * nlm + m2] =
+                -effU * d_is[m1 * ldim + m2] + J0 * d_op[m1 * ldim + m2];
+        }
     }
 }
 
@@ -113,13 +132,13 @@ void add_elphHubbard(struct WFC* wfcs, struct Lattice* lattice,
 
     const ND_int wfc_K_len = nspin * nbnds * npwK;
     const ND_int wfc_Kp_len = nspin * nbnds * npwKp;
-    ELPH_cmplx* wfc_K = malloc((size_t)wfc_K_len * sizeof(ELPH_cmplx));
+    ELPH_cmplx* wfc_K = malloc(sizeof(ELPH_cmplx) * wfc_K_len);
     CHECK_ALLOC(wfc_K);
-    ELPH_cmplx* wfc_Kp = malloc((size_t)wfc_Kp_len * sizeof(ELPH_cmplx));
+    ELPH_cmplx* wfc_Kp = malloc(sizeof(ELPH_cmplx) * wfc_Kp_len);
     CHECK_ALLOC(wfc_Kp);
 
-    memcpy(wfc_K, wfcs[ikq].wfc, (size_t)wfc_K_len * sizeof(ELPH_cmplx));
-    memcpy(wfc_Kp, wfcs[ik].wfc, (size_t)wfc_Kp_len * sizeof(ELPH_cmplx));
+    memcpy(wfc_K, wfcs[ikq].wfc, sizeof(ELPH_cmplx) * wfc_K_len);
+    memcpy(wfc_Kp, wfcs[ik].wfc, sizeof(ELPH_cmplx) * wfc_Kp_len);
 
     ELPH_float kzero[3] = {0.0, 0.0, 0.0};
     const ND_int nsets = nspin * nbnds;
@@ -134,15 +153,15 @@ void add_elphHubbard(struct WFC* wfcs, struct Lattice* lattice,
     const char blasK = timerevK ? 'T' : 'C';
     const char blasKp = timerevKp ? 'C' : 'T';
 
-    ELPH_cmplx* phiK = malloc((size_t)ldim * 4 * npwK * sizeof(ELPH_cmplx));
+    ELPH_cmplx* phiK = malloc(sizeof(ELPH_cmplx) * ldim * 4 * npwK);
     CHECK_ALLOC(phiK);
-    ELPH_cmplx* phiKp = malloc((size_t)ldim * 4 * npwKp * sizeof(ELPH_cmplx));
+    ELPH_cmplx* phiKp = malloc(sizeof(ELPH_cmplx) * ldim * 4 * npwKp);
     CHECK_ALLOC(phiKp);
 
     const ND_int bandbuf_len = ldim * 4 * nspin * nbnds;
-    ELPH_cmplx* bandbufferK = malloc((size_t)bandbuf_len * sizeof(ELPH_cmplx));
+    ELPH_cmplx* bandbufferK = malloc(sizeof(ELPH_cmplx) * bandbuf_len);
     CHECK_ALLOC(bandbufferK);
-    ELPH_cmplx* bandbufferKp = malloc((size_t)bandbuf_len * sizeof(ELPH_cmplx));
+    ELPH_cmplx* bandbufferKp = malloc(sizeof(ELPH_cmplx) * bandbuf_len);
     CHECK_ALLOC(bandbufferKp);
 
     const ND_int elph_stride = nspin * nbnds * nbnds;
@@ -154,21 +173,20 @@ void add_elphHubbard(struct WFC* wfcs, struct Lattice* lattice,
 
     if (Comm->commK_rank == 0)
     {
-        hub_cart_buf = calloc((size_t)nmodes * elph_stride, sizeof(ELPH_cmplx));
+        hub_cart_buf = calloc(nmodes * elph_stride, sizeof(ELPH_cmplx));
         CHECK_ALLOC(hub_cart_buf);
-        A_comp = malloc((size_t)4 * ldim * nbnds * sizeof(ELPH_cmplx));
+        A_comp = malloc(sizeof(ELPH_cmplx) * 4 * ldim * nbnds);
         CHECK_ALLOC(A_comp);
-        B_comp = malloc((size_t)4 * ldim * nbnds * sizeof(ELPH_cmplx));
+        B_comp = malloc(sizeof(ELPH_cmplx) * 4 * ldim * nbnds);
         CHECK_ALLOC(B_comp);
-        M_nlm = malloc((size_t)ldim * ldim * sizeof(ELPH_cmplx));
+        M_nlm = malloc(sizeof(ELPH_cmplx) * ldim * ldim);
         CHECK_ALLOC(M_nlm);
-        tmp_nlm_nbnd = malloc((size_t)ldim * nbnds * sizeof(ELPH_cmplx));
+        tmp_nlm_nbnd = malloc(sizeof(ELPH_cmplx) * ldim * nbnds);
         CHECK_ALLOC(tmp_nlm_nbnd);
     }
 
     const ND_int nspin_ldim2 = nspin * ldim * ldim;
     const ND_int atom_dns_stride = natom * nspin_ldim2;
-    const ND_int max_int_val = ((ND_int)INT_MAX) - 10;
 
     for (ND_int nah = 0; nah < natom; ++nah)
     {
@@ -179,45 +197,39 @@ void add_elphHubbard(struct WFC* wfcs, struct Lattice* lattice,
         }
 
         const int l = hub->l[itype];
-        const int nlm = 2 * l + 1;
-        const int iwfc = hub->upf_wfc_idx[itype];
+        const ND_int nlm = 2 * l + 1;
+        const int iwfc = hub->upf_proj_idx[itype];
         const ELPH_float* tau_atom = lattice->atomic_pos + 3 * nah;
 
-        compute_atom_orbital_proj_pw(GvecK, npwK, tau_atom, l,
-                                     pseudo->atwfc_table, itype, iwfc, true,
-                                     true, false, true, phiK);
-        compute_atom_orbital_proj_pw(GvecKp, npwKp, tau_atom, l,
-                                     pseudo->atwfc_table, itype, iwfc, true,
-                                     true, true, true, phiKp);
+        compute_radial_proj_pw("atomic", pseudo, GvecK, npwK, tau_atom, itype,
+                               iwfc, true, true, false, true, phiK);
+        compute_radial_proj_pw("atomic", pseudo, GvecKp, npwKp, tau_atom, itype,
+                               iwfc, true, true, true, true, phiKp);
 
         matmul_cmplx('N', blasK, phiK, wfc_K, bandbufferK, 1.0, 0.0, npwK, npwK,
                      nspin * nbnds, 4 * nlm, nspin * nbnds, npwK);
         matmul_cmplx('N', blasKp, phiKp, wfc_Kp, bandbufferKp, 1.0, 0.0, npwKp,
                      npwKp, nspin * nbnds, 4 * nlm, nspin * nbnds, npwKp);
 
-        const ND_int reduce_count = (ND_int)4 * nlm * nspin * nbnds;
-        if (reduce_count > max_int_val)
-        {
-            error_msg("int overflow in MPI_Reduce inside add_elphHubbard");
-        }
+        const ND_int reduce_count = 4 * nlm * nspin * nbnds;
+        CHECK_OVERFLOW_ERROR(reduce_count, INT_MAX - 10);
 
         int mpi_error = 0;
         if (Comm->commK_rank == 0)
         {
-            mpi_error = MPI_Reduce(MPI_IN_PLACE, bandbufferK, (int)reduce_count,
+            mpi_error = MPI_Reduce(MPI_IN_PLACE, bandbufferK, reduce_count,
                                    ELPH_MPI_cmplx, MPI_SUM, 0, Comm->commK);
             MPI_error_msg(mpi_error);
-            mpi_error =
-                MPI_Reduce(MPI_IN_PLACE, bandbufferKp, (int)reduce_count,
-                           ELPH_MPI_cmplx, MPI_SUM, 0, Comm->commK);
+            mpi_error = MPI_Reduce(MPI_IN_PLACE, bandbufferKp, reduce_count,
+                                   ELPH_MPI_cmplx, MPI_SUM, 0, Comm->commK);
             MPI_error_msg(mpi_error);
         }
         else
         {
-            mpi_error = MPI_Reduce(bandbufferK, NULL, (int)reduce_count,
+            mpi_error = MPI_Reduce(bandbufferK, NULL, reduce_count,
                                    ELPH_MPI_cmplx, MPI_SUM, 0, Comm->commK);
             MPI_error_msg(mpi_error);
-            mpi_error = MPI_Reduce(bandbufferKp, NULL, (int)reduce_count,
+            mpi_error = MPI_Reduce(bandbufferKp, NULL, reduce_count,
                                    ELPH_MPI_cmplx, MPI_SUM, 0, Comm->commK);
             MPI_error_msg(mpi_error);
         }
@@ -232,14 +244,12 @@ void add_elphHubbard(struct WFC* wfcs, struct Lattice* lattice,
                 const ND_int op_spin = (nspin == 1) ? 0 : (1 - is);
                 const ND_int spin_offset = is * nbnds * nbnds;
 
-                for (int comp = 0; comp < 4; ++comp)
+                for (ND_int comp = 0; comp < 4; ++comp)
                 {
                     extract_band_component(bandbufferK, nlm, comp, is, nspin,
-                                           nbnds,
-                                           A_comp + (size_t)comp * nlm * nbnds);
+                                           nbnds, A_comp + comp * nlm * nbnds);
                     extract_band_component(bandbufferKp, nlm, comp, is, nspin,
-                                           nbnds,
-                                           B_comp + (size_t)comp * nlm * nbnds);
+                                           nbnds, B_comp + comp * nlm * nbnds);
                 }
 
                 const ELPH_cmplx* A0 = A_comp;
@@ -251,9 +261,9 @@ void add_elphHubbard(struct WFC* wfcs, struct Lattice* lattice,
                     hub->ns + (nah * nspin + is) * ldim * ldim;
                 const ELPH_float* ns_op =
                     hub->ns + (nah * nspin + op_spin) * ldim * ldim;
-                for (int m1 = 0; m1 < nlm; ++m1)
+                for (ND_int m1 = 0; m1 < nlm; ++m1)
                 {
-                    for (int m2 = 0; m2 < nlm; ++m2)
+                    for (ND_int m2 = 0; m2 < nlm; ++m2)
                     {
                         const ELPH_float diag = (m1 == m2) ? 0.5 : 0.0;
                         M_nlm[m1 * nlm + m2] =
@@ -262,12 +272,10 @@ void add_elphHubbard(struct WFC* wfcs, struct Lattice* lattice,
                     }
                 }
 
-                for (int jcart = 0; jcart < 3; ++jcart)
+                for (ND_int jcart = 0; jcart < 3; ++jcart)
                 {
-                    const ELPH_cmplx* Aj =
-                        A_comp + (size_t)(jcart + 1) * nlm * nbnds;
-                    const ELPH_cmplx* Bj =
-                        B_comp + (size_t)(jcart + 1) * nlm * nbnds;
+                    const ELPH_cmplx* Aj = A_comp + (jcart + 1) * nlm * nbnds;
+                    const ELPH_cmplx* Bj = B_comp + (jcart + 1) * nlm * nbnds;
                     ELPH_cmplx* out_cart = hub_cart_buf +
                                            (nah * 3 + jcart) * elph_stride +
                                            spin_offset;
@@ -285,22 +293,11 @@ void add_elphHubbard(struct WFC* wfcs, struct Lattice* lattice,
                     for (ND_int icart_mode = 0; icart_mode < nmodes;
                          ++icart_mode)
                     {
-                        const ELPH_cmplx* d_is =
+                        const ELPH_cmplx* dnsb_atom =
                             dnsbare_cart + icart_mode * atom_dns_stride +
-                            (nah * nspin + is) * ldim * ldim;
-                        const ELPH_cmplx* d_op =
-                            dnsbare_cart + icart_mode * atom_dns_stride +
-                            (nah * nspin + op_spin) * ldim * ldim;
-
-                        for (int m1 = 0; m1 < nlm; ++m1)
-                        {
-                            for (int m2 = 0; m2 < nlm; ++m2)
-                            {
-                                M_nlm[m1 * nlm + m2] =
-                                    -effU * d_is[m1 * ldim + m2] +
-                                    J0 * d_op[m1 * ldim + m2];
-                            }
-                        }
+                            nah * nspin_ldim2;
+                        build_hubbard_dv_matrix(dnsb_atom, is, op_spin, nlm,
+                                                ldim, effU, J0, M_nlm);
 
                         ELPH_cmplx* out_cart = hub_cart_buf +
                                                icart_mode * elph_stride +
@@ -316,22 +313,11 @@ void add_elphHubbard(struct WFC* wfcs, struct Lattice* lattice,
                 {
                     for (ND_int nu = 0; nu < nmodes; ++nu)
                     {
-                        const ELPH_cmplx* s_is =
-                            dnsscf_mode + nu * atom_dns_stride +
-                            (nah * nspin + is) * ldim * ldim;
-                        const ELPH_cmplx* s_op =
-                            dnsscf_mode + nu * atom_dns_stride +
-                            (nah * nspin + op_spin) * ldim * ldim;
-
-                        for (int m1 = 0; m1 < nlm; ++m1)
-                        {
-                            for (int m2 = 0; m2 < nlm; ++m2)
-                            {
-                                M_nlm[m1 * nlm + m2] =
-                                    -effU * s_is[m1 * ldim + m2] +
-                                    J0 * s_op[m1 * ldim + m2];
-                            }
-                        }
+                        const ELPH_cmplx* dnss_atom = dnsscf_mode +
+                                                      nu * atom_dns_stride +
+                                                      nah * nspin_ldim2;
+                        build_hubbard_dv_matrix(dnss_atom, is, op_spin, nlm,
+                                                ldim, effU, J0, M_nlm);
 
                         ELPH_cmplx* out_mode =
                             elph_kq_mn + nu * elph_stride + spin_offset;

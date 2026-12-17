@@ -36,7 +36,7 @@ static bool parse_fortran_double(FILE* fp, const char delim, double* out)
             {
                 ch = 'e';
             }
-            buf[pos++] = (char)ch;
+            buf[pos++] = ch;
         }
         ch = fgetc(fp);
     }
@@ -84,7 +84,7 @@ static void read_fortran_complex(FILE* fp, ELPH_cmplx* out)
         error_msg("Error parsing Fortran complex pair (re, im)");
     }
 
-    *out = (ELPH_cmplx)(re + I * im);
+    *out = re + I * im;
 }
 
 static void read_dns_array_qe(const char* dns_file,
@@ -154,7 +154,7 @@ void read_occup_txt_qe(const char* occup_file, const struct Lattice* lattice,
     const ND_int ntotal = natom * nspin * ldim * ldim;
 
     free(hubbard->ns);
-    hubbard->ns = malloc((size_t)ntotal * sizeof(ELPH_float));
+    hubbard->ns = malloc(sizeof(ELPH_float) * ntotal);
     CHECK_ALLOC(hubbard->ns);
 
     // QE write_scf writes Fortran array rho%ns(m1, m2, is, na) in column-major
@@ -176,7 +176,7 @@ void read_occup_txt_qe(const char* occup_file, const struct Lattice* lattice,
                     }
                     const ND_int idx =
                         ((na * nspin + is) * ldim + m1) * ldim + m2;
-                    hubbard->ns[idx] = (ELPH_float)val;
+                    hubbard->ns[idx] = val;
                 }
             }
         }
@@ -211,10 +211,10 @@ void read_dnsscf_qe(const char* dnsscf_file, const struct Lattice* lattice,
     const ND_int rest = natom * nspin * ldim * ldim;
     const ND_int ntotal = nmodes * rest;
 
-    ELPH_cmplx* dnsscf_pat = malloc((size_t)ntotal * sizeof(ELPH_cmplx));
+    ELPH_cmplx* dnsscf_pat = malloc(sizeof(ELPH_cmplx) * ntotal);
     CHECK_ALLOC(dnsscf_pat);
 
-    ELPH_cmplx* eig_pat = malloc((size_t)nmodes * nmodes * sizeof(ELPH_cmplx));
+    ELPH_cmplx* eig_pat = malloc(sizeof(ELPH_cmplx) * nmodes * nmodes);
     CHECK_ALLOC(eig_pat);
 
     read_dns_array_qe(dnsscf_file, lattice, hubbard, dnsscf_pat);
@@ -249,11 +249,7 @@ void get_hubbard_dns_qe(const char* ph_save_dir, const ND_int iq_BZ,
     const ND_int ldim = hubbard->ldim;
     const ND_int dns_len = nmodes * natom * nspin * ldim * ldim;
 
-    const ND_int max_int_val = ((ND_int)INT_MAX) - 10;
-    if (dns_len > max_int_val)
-    {
-        error_msg("Buffer overflow in get_hubbard_dns_qe. Contact developer");
-    }
+    CHECK_OVERFLOW_ERROR(dns_len, INT_MAX - 10);
 
     if (Comm->commRq_rank == 0)
     {
@@ -262,23 +258,21 @@ void get_hubbard_dns_qe(const char* ph_save_dir, const ND_int iq_BZ,
         CHECK_ALLOC(tmp_path);
 
         char small_buf[48];
-        snprintf(small_buf, sizeof(small_buf), "dnsbare%d", (int)(iq_BZ + 1));
+        snprintf(small_buf, sizeof(small_buf), "dnsbare%lld", iq_BZ + 1);
         cwk_path_join(ph_save_dir, small_buf, tmp_path, tmp_len);
         read_dnsbare_qe(tmp_path, lattice, hubbard, dnsbare_cart);
 
         if (read_scf && dnsscf_mode != NULL)
         {
-            ELPH_cmplx* pat_vecs =
-                malloc(sizeof(ELPH_cmplx) * (size_t)nmodes * nmodes);
+            ELPH_cmplx* pat_vecs = malloc(sizeof(ELPH_cmplx) * nmodes * nmodes);
             CHECK_ALLOC(pat_vecs);
 
-            snprintf(small_buf, sizeof(small_buf), "patterns.%d.xml",
-                     (int)(iq_BZ + 1));
+            snprintf(small_buf, sizeof(small_buf), "patterns.%lld.xml",
+                     iq_BZ + 1);
             cwk_path_join(ph_save_dir, small_buf, tmp_path, tmp_len);
             read_pattern_qe(tmp_path, lattice, pat_vecs);
 
-            snprintf(small_buf, sizeof(small_buf), "dnsscf%d",
-                     (int)(iq_BZ + 1));
+            snprintf(small_buf, sizeof(small_buf), "dnsscf%lld", iq_BZ + 1);
             cwk_path_join(ph_save_dir, small_buf, tmp_path, tmp_len);
             read_dnsscf_qe(tmp_path, lattice, hubbard, eigVec, pat_vecs,
                            dnsscf_mode);
@@ -290,13 +284,13 @@ void get_hubbard_dns_qe(const char* ph_save_dir, const ND_int iq_BZ,
     }
 
     int mpi_error =
-        MPI_Bcast(dnsbare_cart, (int)dns_len, ELPH_MPI_cmplx, 0, Comm->commRq);
+        MPI_Bcast(dnsbare_cart, dns_len, ELPH_MPI_cmplx, 0, Comm->commRq);
     MPI_error_msg(mpi_error);
 
     if (read_scf && dnsscf_mode != NULL)
     {
-        mpi_error = MPI_Bcast(dnsscf_mode, (int)dns_len, ELPH_MPI_cmplx, 0,
-                              Comm->commRq);
+        mpi_error =
+            MPI_Bcast(dnsscf_mode, dns_len, ELPH_MPI_cmplx, 0, Comm->commRq);
         MPI_error_msg(mpi_error);
     }
 }

@@ -136,9 +136,6 @@ void Bcast_local_pseudo(struct local_pseudo* loc_pseudo, bool alloc_mem,
     mpi_error = MPI_Bcast(&loc_pseudo->has_so, 1, MPI_C_BOOL, root, comm);
     MPI_error_msg(mpi_error);
 
-    mpi_error = MPI_Bcast(&loc_pseudo->nwfc, 1, ELPH_MPI_ND_INT, root, comm);
-    MPI_error_msg(mpi_error);
-
     if (alloc_mem && (my_rank != root))
     {
         loc_pseudo->Vloc_atomic =
@@ -150,29 +147,6 @@ void Bcast_local_pseudo(struct local_pseudo* loc_pseudo, bool alloc_mem,
 
         loc_pseudo->rab_grid = malloc(sizeof(ELPH_float) * loc_pseudo->ngrid);
         CHECK_ALLOC(loc_pseudo->rab_grid);
-
-        if (loc_pseudo->nwfc > 0)
-        {
-            loc_pseudo->wfc_l = malloc(sizeof(int) * loc_pseudo->nwfc);
-            CHECK_ALLOC(loc_pseudo->wfc_l);
-
-            loc_pseudo->wfc_ngrid = malloc(sizeof(ND_int) * loc_pseudo->nwfc);
-            CHECK_ALLOC(loc_pseudo->wfc_ngrid);
-
-            loc_pseudo->wfc_occ = malloc(sizeof(ELPH_float) * loc_pseudo->nwfc);
-            CHECK_ALLOC(loc_pseudo->wfc_occ);
-
-            loc_pseudo->wfc_j = malloc(sizeof(ELPH_float) * loc_pseudo->nwfc);
-            CHECK_ALLOC(loc_pseudo->wfc_j);
-
-            loc_pseudo->wfc_label =
-                malloc(sizeof(char) * loc_pseudo->nwfc * 16);
-            CHECK_ALLOC(loc_pseudo->wfc_label);
-
-            loc_pseudo->wfc_chi = malloc(sizeof(ELPH_float) * loc_pseudo->nwfc *
-                                         loc_pseudo->ngrid);
-            CHECK_ALLOC(loc_pseudo->wfc_chi);
-        }
     }
 
     mpi_error = MPI_Bcast(loc_pseudo->Vloc_atomic, loc_pseudo->ngrid,
@@ -187,31 +161,59 @@ void Bcast_local_pseudo(struct local_pseudo* loc_pseudo, bool alloc_mem,
                           ELPH_MPI_float, root, comm);
     MPI_error_msg(mpi_error);
 
-    if (loc_pseudo->nwfc > 0)
+    for (int ikind = 0; ikind < RADIAL_PROJ_NUM_KINDS; ++ikind)
     {
+        struct Radial_proj_set* proj = loc_pseudo->radial_proj + ikind;
+        mpi_error = MPI_Bcast(&proj->nchan, 1, ELPH_MPI_ND_INT, root, comm);
+        MPI_error_msg(mpi_error);
+
+        if (proj->nchan <= 0)
+        {
+            continue;
+        }
+
+        if (alloc_mem && (my_rank != root))
+        {
+            proj->l = malloc(sizeof(int) * proj->nchan);
+            CHECK_ALLOC(proj->l);
+
+            proj->ngrid = malloc(sizeof(ND_int) * proj->nchan);
+            CHECK_ALLOC(proj->ngrid);
+
+            proj->weight = malloc(sizeof(ELPH_float) * proj->nchan);
+            CHECK_ALLOC(proj->weight);
+
+            proj->j = malloc(sizeof(ELPH_float) * proj->nchan);
+            CHECK_ALLOC(proj->j);
+
+            proj->label = malloc(sizeof(char) * proj->nchan * 16);
+            CHECK_ALLOC(proj->label);
+
+            proj->radial =
+                malloc(sizeof(ELPH_float) * proj->nchan * loc_pseudo->ngrid);
+            CHECK_ALLOC(proj->radial);
+        }
+
+        mpi_error = MPI_Bcast(proj->l, proj->nchan, MPI_INT, root, comm);
+        MPI_error_msg(mpi_error);
+
         mpi_error =
-            MPI_Bcast(loc_pseudo->wfc_l, loc_pseudo->nwfc, MPI_INT, root, comm);
-        MPI_error_msg(mpi_error);
-
-        mpi_error = MPI_Bcast(loc_pseudo->wfc_ngrid, loc_pseudo->nwfc,
-                              ELPH_MPI_ND_INT, root, comm);
-        MPI_error_msg(mpi_error);
-
-        mpi_error = MPI_Bcast(loc_pseudo->wfc_occ, loc_pseudo->nwfc,
-                              ELPH_MPI_float, root, comm);
-        MPI_error_msg(mpi_error);
-
-        mpi_error = MPI_Bcast(loc_pseudo->wfc_j, loc_pseudo->nwfc,
-                              ELPH_MPI_float, root, comm);
-        MPI_error_msg(mpi_error);
-
-        mpi_error = MPI_Bcast(loc_pseudo->wfc_label, loc_pseudo->nwfc * 16,
-                              MPI_CHAR, root, comm);
+            MPI_Bcast(proj->ngrid, proj->nchan, ELPH_MPI_ND_INT, root, comm);
         MPI_error_msg(mpi_error);
 
         mpi_error =
-            MPI_Bcast(loc_pseudo->wfc_chi, loc_pseudo->nwfc * loc_pseudo->ngrid,
-                      ELPH_MPI_float, root, comm);
+            MPI_Bcast(proj->weight, proj->nchan, ELPH_MPI_float, root, comm);
+        MPI_error_msg(mpi_error);
+
+        mpi_error = MPI_Bcast(proj->j, proj->nchan, ELPH_MPI_float, root, comm);
+        MPI_error_msg(mpi_error);
+
+        mpi_error =
+            MPI_Bcast(proj->label, proj->nchan * 16, MPI_CHAR, root, comm);
+        MPI_error_msg(mpi_error);
+
+        mpi_error = MPI_Bcast(proj->radial, proj->nchan * loc_pseudo->ngrid,
+                              ELPH_MPI_float, root, comm);
         MPI_error_msg(mpi_error);
     }
 }
@@ -255,26 +257,26 @@ void Bcast_hubbard_params(struct Hubbard* hubbard, bool alloc_mem, int root,
     ND_int ntype = hubbard->ntype;
     if (alloc_mem && (my_rank != root))
     {
-        hubbard->species_has_hubbard = calloc((size_t)ntype, sizeof(bool));
+        hubbard->species_has_hubbard = calloc(ntype, sizeof(bool));
         CHECK_ALLOC(hubbard->species_has_hubbard);
 
-        hubbard->U = calloc((size_t)ntype, sizeof(ELPH_float));
+        hubbard->U = calloc(ntype, sizeof(ELPH_float));
         CHECK_ALLOC(hubbard->U);
 
-        hubbard->J0 = calloc((size_t)ntype, sizeof(ELPH_float));
+        hubbard->J0 = calloc(ntype, sizeof(ELPH_float));
         CHECK_ALLOC(hubbard->J0);
 
-        hubbard->effU = calloc((size_t)ntype, sizeof(ELPH_float));
+        hubbard->effU = calloc(ntype, sizeof(ELPH_float));
         CHECK_ALLOC(hubbard->effU);
 
-        hubbard->n = malloc((size_t)ntype * sizeof(int));
+        hubbard->n = malloc(sizeof(int) * ntype);
         CHECK_ALLOC(hubbard->n);
 
-        hubbard->l = malloc((size_t)ntype * sizeof(int));
+        hubbard->l = malloc(sizeof(int) * ntype);
         CHECK_ALLOC(hubbard->l);
 
-        hubbard->upf_wfc_idx = malloc((size_t)ntype * sizeof(int));
-        CHECK_ALLOC(hubbard->upf_wfc_idx);
+        hubbard->upf_proj_idx = malloc(sizeof(int) * ntype);
+        CHECK_ALLOC(hubbard->upf_proj_idx);
     }
 
     mpi_error =
@@ -296,6 +298,6 @@ void Bcast_hubbard_params(struct Hubbard* hubbard, bool alloc_mem, int root,
     mpi_error = MPI_Bcast(hubbard->l, ntype, MPI_INT, root, comm);
     MPI_error_msg(mpi_error);
 
-    mpi_error = MPI_Bcast(hubbard->upf_wfc_idx, ntype, MPI_INT, root, comm);
+    mpi_error = MPI_Bcast(hubbard->upf_proj_idx, ntype, MPI_INT, root, comm);
     MPI_error_msg(mpi_error);
 }

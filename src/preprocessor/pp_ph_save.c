@@ -338,10 +338,10 @@ void create_ph_save_dir_pp_qe(const char* inp_file)
 
     ND_int ntype = atoll(ezxml_attr(atom_specs, "ntyp"));
 
-    for (ND_int itype = 0; itype < ntype; ++itype)
+    for (int itype = 0; itype < ntype; ++itype)
     {
         ezxml_t pseudo_file_xml =
-            ezxml_get(atom_specs, "species", (int)itype, "pseudo_file", -1);
+            ezxml_get(atom_specs, "species", itype, "pseudo_file", -1);
         if (NULL == pseudo_file_xml)
         {
             error_msg("Error reading pseudo pot file");
@@ -555,8 +555,8 @@ static int copy_ph_pool_file(const char* out_dir, const char* ph_save_dir,
 
     for (ND_int iphx_pool = 0; iphx_pool < ph_x_qpools; ++iphx_pool)
     {
-        char ph0_tmp[16];
-        snprintf(ph0_tmp, sizeof(ph0_tmp), "_ph%d", (int)iphx_pool);
+        char ph0_tmp[32];
+        snprintf(ph0_tmp, sizeof(ph0_tmp), "_ph%lld", iphx_pool);
         if (idyn > 0)
         {
             snprintf(buf_tmp, buf_len, "%s.q_%d", scf_prefix, idyn + 1);

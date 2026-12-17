@@ -94,21 +94,45 @@ void free_Vloc_table_type(struct Vloc_table* vloc_tab)
     return;
 }
 
-void free_Atwfc_table_type(struct Atwfc_table* atwfc_tab)
+void free_Radial_proj_set_type(struct Radial_proj_set* proj_set)
 {
-    if (!atwfc_tab)
+    if (!proj_set)
     {
         return;
     }
-    free(atwfc_tab->q_co);
-    free(atwfc_tab->fk);
-    free(atwfc_tab->dfk);
-    free(atwfc_tab->tabulated);
+    free(proj_set->l);
+    free(proj_set->ngrid);
+    free(proj_set->weight);
+    free(proj_set->j);
+    free(proj_set->label);
+    free(proj_set->radial);
 
-    atwfc_tab->q_co = NULL;
-    atwfc_tab->fk = NULL;
-    atwfc_tab->dfk = NULL;
-    atwfc_tab->tabulated = NULL;
+    proj_set->nchan = 0;
+    proj_set->l = NULL;
+    proj_set->ngrid = NULL;
+    proj_set->weight = NULL;
+    proj_set->j = NULL;
+    proj_set->label = NULL;
+    proj_set->radial = NULL;
+
+    return;
+}
+
+void free_Radial_proj_table_type(struct Radial_proj_table* proj_tab)
+{
+    if (!proj_tab)
+    {
+        return;
+    }
+    free(proj_tab->q_co);
+    free(proj_tab->fk);
+    free(proj_tab->dfk);
+    free(proj_tab->tabulated);
+
+    proj_tab->q_co = NULL;
+    proj_tab->fk = NULL;
+    proj_tab->dfk = NULL;
+    proj_tab->tabulated = NULL;
 
     return;
 }
@@ -125,7 +149,7 @@ void free_Hubbard_type(struct Hubbard* hubbard)
     free(hubbard->effU);
     free(hubbard->n);
     free(hubbard->l);
-    free(hubbard->upf_wfc_idx);
+    free(hubbard->upf_proj_idx);
     free(hubbard->ns);
 
     hubbard->species_has_hubbard = NULL;
@@ -134,7 +158,7 @@ void free_Hubbard_type(struct Hubbard* hubbard)
     hubbard->effU = NULL;
     hubbard->n = NULL;
     hubbard->l = NULL;
-    hubbard->upf_wfc_idx = NULL;
+    hubbard->upf_proj_idx = NULL;
     hubbard->ns = NULL;
 
     return;
@@ -149,22 +173,14 @@ void free_local_pseudo_type(struct local_pseudo* lpseudo)
     free(lpseudo->Vloc_atomic);
     free(lpseudo->r_grid);
     free(lpseudo->rab_grid);
-    free(lpseudo->wfc_l);
-    free(lpseudo->wfc_ngrid);
-    free(lpseudo->wfc_occ);
-    free(lpseudo->wfc_j);
-    free(lpseudo->wfc_label);
-    free(lpseudo->wfc_chi);
-    //
+    for (int ikind = 0; ikind < RADIAL_PROJ_NUM_KINDS; ++ikind)
+    {
+        free_Radial_proj_set_type(lpseudo->radial_proj + ikind);
+    }
+
     lpseudo->Vloc_atomic = NULL;
     lpseudo->r_grid = NULL;
     lpseudo->rab_grid = NULL;
-    lpseudo->wfc_l = NULL;
-    lpseudo->wfc_ngrid = NULL;
-    lpseudo->wfc_occ = NULL;
-    lpseudo->wfc_j = NULL;
-    lpseudo->wfc_label = NULL;
-    lpseudo->wfc_chi = NULL;
 
     return;
 }
@@ -179,7 +195,10 @@ void free_Pseudo_type(struct Pseudo* pseudo)
     free_f_Coeff(pseudo);
     free(pseudo->fCoeff);
     free_Vloc_table_type(pseudo->vloc_table);
-    free_Atwfc_table_type(pseudo->atwfc_table);
+    for (int ikind = 0; ikind < RADIAL_PROJ_NUM_KINDS; ++ikind)
+    {
+        free_Radial_proj_table_type(pseudo->proj_tables + ikind);
+    }
     free_Hubbard_type(pseudo->hubbard);
     free(pseudo->Fsign);
     free(pseudo->PP_table);

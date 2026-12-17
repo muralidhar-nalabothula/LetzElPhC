@@ -383,7 +383,7 @@ void get_data_from_qe(struct Lattice* lattice, struct Phonon* phonon,
     char* hub_labels = NULL;
     if (Comm->commW_rank == 0)
     {
-        hub_labels = calloc((size_t)pseudo->ntype * 16, sizeof(char));
+        hub_labels = calloc(pseudo->ntype * 16, sizeof(char));
         CHECK_ALLOC(hub_labels);
 
         cwk_path_join(ph_save_dir, "data-file-schema.xml", tmp_buffer,
@@ -396,7 +396,7 @@ void get_data_from_qe(struct Lattice* lattice, struct Phonon* phonon,
             cwk_path_join(ph_save_dir, pseudo_pots[itype], tmp_buffer,
                           temp_str_len);
 
-            parse_upf(tmp_buffer, pseudo->loc_pseudo + itype);
+            parse_upf(tmp_buffer, "all", pseudo->loc_pseudo + itype);
             free(pseudo_pots[itype]);
         }
         free(pseudo_pots);
@@ -413,16 +413,17 @@ void get_data_from_qe(struct Lattice* lattice, struct Phonon* phonon,
                 {
                     continue;
                 }
-                const struct local_pseudo* lp = pseudo->loc_pseudo + itype;
+                const struct Radial_proj_set* atomic_proj =
+                    pseudo->loc_pseudo[itype].radial_proj + RADIAL_PROJ_ATOMIC;
                 const char* target_lbl = hub_labels + itype * 16;
                 int matched_idx = -1;
-                for (ND_int iw = 0; iw < lp->nwfc; ++iw)
+                for (int iw = 0; iw < atomic_proj->nchan; ++iw)
                 {
-                    if (lp->wfc_occ[iw] >= 0.0 &&
-                        lp->wfc_l[iw] == hub->l[itype] &&
-                        strcmp(lp->wfc_label + iw * 16, target_lbl) == 0)
+                    if (atomic_proj->weight[iw] >= 0.0 &&
+                        atomic_proj->l[iw] == hub->l[itype] &&
+                        strcmp(atomic_proj->label + iw * 16, target_lbl) == 0)
                     {
-                        matched_idx = (int)iw;
+                        matched_idx = iw;
                     }
                 }
                 if (matched_idx < 0)
@@ -430,7 +431,7 @@ void get_data_from_qe(struct Lattice* lattice, struct Phonon* phonon,
                     error_msg(
                         "Requested Hubbard orbital not found in UPF PP_PSWFC");
                 }
-                hub->upf_wfc_idx[itype] = matched_idx;
+                hub->upf_proj_idx[itype] = matched_idx;
             }
         }
         free(hub_labels);

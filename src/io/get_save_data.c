@@ -19,9 +19,9 @@
 #include "common/init_dtypes.h"
 #include "common/numerical_func.h"
 #include "common/parallel.h"
+#include "common/radial_proj.h"
 #include "dvloc/dvloc.h"
 #include "elphC.h"
-#include "hubbard/hubbard.h"
 #include "io.h"
 #include "io/qe/qe_io.h"
 #include "mpi_bcast.h"
@@ -636,14 +636,15 @@ void read_and_alloc_save_data(char* SAVEdir, const struct ELPH_MPI_Comms* Comm,
         else
         {
             free(pseudo->hubbard->ns);
-            pseudo->hubbard->ns = malloc((size_t)ns_size * sizeof(ELPH_float));
+            pseudo->hubbard->ns = malloc(sizeof(ELPH_float) * ns_size);
             CHECK_ALLOC(pseudo->hubbard->ns);
         }
         mpi_error = MPI_Bcast(pseudo->hubbard->ns, ns_size, ELPH_MPI_float, 0,
                               Comm->commW);
         MPI_error_msg(mpi_error);
 
-        create_atwfc_table(wfc_temp, lattice, pseudo, true, Comm);
+        create_radial_proj_table("atomic", wfc_temp, lattice, pseudo, true,
+                                 Comm);
     }
 
     // in the end compute the Vlocg table

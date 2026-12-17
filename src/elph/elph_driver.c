@@ -118,11 +118,11 @@ void elph_driver(const char* ELPH_input_file, enum ELPH_dft_code dft_code,
     {
         const ND_int dns_len = nmodes * lattice->natom * lattice->nspin *
                                pseudo->hubbard->ldim * pseudo->hubbard->ldim;
-        dnsbare_cart = malloc(sizeof(ELPH_cmplx) * (size_t)dns_len);
+        dnsbare_cart = malloc(sizeof(ELPH_cmplx) * dns_len);
         CHECK_ALLOC(dnsbare_cart);
         if (use_hub_scf)
         {
-            dnsscf_mode = malloc(sizeof(ELPH_cmplx) * (size_t)dns_len);
+            dnsscf_mode = malloc(sizeof(ELPH_cmplx) * dns_len);
             CHECK_ALLOC(dnsscf_mode);
         }
     }

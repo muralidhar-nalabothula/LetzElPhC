@@ -62,13 +62,28 @@ void init_Vloc_table_type(struct Vloc_table* vloc_tab)
     return;
 }
 
-void init_Atwfc_table_type(struct Atwfc_table* atwfc_tab)
+void init_Radial_proj_set_type(struct Radial_proj_set* proj_set)
 {
-    memset(atwfc_tab, 0, sizeof(*atwfc_tab));
-    atwfc_tab->q_co = NULL;
-    atwfc_tab->fk = NULL;
-    atwfc_tab->dfk = NULL;
-    atwfc_tab->tabulated = NULL;
+    memset(proj_set, 0, sizeof(*proj_set));
+    proj_set->nchan = 0;
+    proj_set->l = NULL;
+    proj_set->ngrid = NULL;
+    proj_set->weight = NULL;
+    proj_set->j = NULL;
+    proj_set->label = NULL;
+    proj_set->radial = NULL;
+
+    return;
+}
+
+void init_Radial_proj_table_type(struct Radial_proj_table* proj_tab)
+{
+    memset(proj_tab, 0, sizeof(*proj_tab));
+    proj_tab->kind = RADIAL_PROJ_ATOMIC;
+    proj_tab->q_co = NULL;
+    proj_tab->fk = NULL;
+    proj_tab->dfk = NULL;
+    proj_tab->tabulated = NULL;
 
     return;
 }
@@ -85,7 +100,7 @@ void init_Hubbard_type(struct Hubbard* hubbard)
     hubbard->effU = NULL;
     hubbard->n = NULL;
     hubbard->l = NULL;
-    hubbard->upf_wfc_idx = NULL;
+    hubbard->upf_proj_idx = NULL;
     hubbard->ns = NULL;
 
     return;
@@ -98,13 +113,10 @@ void init_local_pseudo_type(struct local_pseudo* lpseudo)
     lpseudo->r_grid = NULL;
     lpseudo->rab_grid = NULL;
     lpseudo->has_so = false;
-    lpseudo->nwfc = 0;
-    lpseudo->wfc_l = NULL;
-    lpseudo->wfc_ngrid = NULL;
-    lpseudo->wfc_occ = NULL;
-    lpseudo->wfc_j = NULL;
-    lpseudo->wfc_label = NULL;
-    lpseudo->wfc_chi = NULL;
+    for (int ikind = 0; ikind < RADIAL_PROJ_NUM_KINDS; ++ikind)
+    {
+        init_Radial_proj_set_type(lpseudo->radial_proj + ikind);
+    }
 
     return;
 }
@@ -117,7 +129,11 @@ void init_Pseudo_type(struct Pseudo* pseudo)
     pseudo->Fsign = NULL;
     pseudo->fCoeff = NULL;
     init_Vloc_table_type(pseudo->vloc_table);
-    init_Atwfc_table_type(pseudo->atwfc_table);
+    for (int ikind = 0; ikind < RADIAL_PROJ_NUM_KINDS; ++ikind)
+    {
+        init_Radial_proj_table_type(pseudo->proj_tables + ikind);
+        pseudo->proj_tables[ikind].kind = ikind;
+    }
     init_Hubbard_type(pseudo->hubbard);
     return;
 }
