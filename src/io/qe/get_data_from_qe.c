@@ -416,22 +416,46 @@ void get_data_from_qe(struct Lattice* lattice, struct Phonon* phonon,
                 const struct Radial_proj_set* atomic_proj =
                     pseudo->loc_pseudo[itype].radial_proj + RADIAL_PROJ_ATOMIC;
                 const char* target_lbl = hub_labels + itype * 16;
-                int matched_idx = -1;
+                const int target_l = hub->l[itype];
+                int idx_single = -1;
+                int idx_jp = -1;
+                int idx_jm = -1;
                 for (int iw = 0; iw < atomic_proj->nchan; ++iw)
                 {
                     if (atomic_proj->weight[iw] >= 0.0 &&
-                        atomic_proj->l[iw] == hub->l[itype] &&
+                        atomic_proj->l[iw] == target_l &&
                         strcmp(atomic_proj->label + iw * 16, target_lbl) == 0)
                     {
-                        matched_idx = iw;
+                        idx_single = iw;
+                        if (pseudo->loc_pseudo[itype].has_so && target_l > 0)
+                        {
+                            const ELPH_float jval = atomic_proj->j[iw];
+                            if (fabs(jval - (target_l + 0.5)) < ELPH_EPS6)
+                            {
+                                idx_jp = iw;
+                            }
+                            else if (fabs(jval - (target_l - 0.5)) < ELPH_EPS6)
+                            {
+                                idx_jm = iw;
+                            }
+                        }
                     }
                 }
-                if (matched_idx < 0)
+                if (idx_jp >= 0 && idx_jm >= 0)
+                {
+                    hub->upf_proj_idx[itype] = idx_jp;
+                    hub->upf_proj_idx2[itype] = idx_jm;
+                }
+                else if (idx_single >= 0)
+                {
+                    hub->upf_proj_idx[itype] = idx_single;
+                    hub->upf_proj_idx2[itype] = -1;
+                }
+                else
                 {
                     error_msg(
                         "Requested Hubbard orbital not found in UPF PP_PSWFC");
                 }
-                hub->upf_proj_idx[itype] = matched_idx;
             }
         }
         free(hub_labels);

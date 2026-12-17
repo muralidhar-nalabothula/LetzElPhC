@@ -49,6 +49,165 @@ static void get_wfc_from_save(ND_int spin_stride_len, ND_int ik, ND_int nkiBZ,
 static inline ND_int get_wf_io_pool(ND_int ik, ND_int q, ND_int r);
 
 /* Function body */
+static ELPH_float wgauss_qe(ELPH_float x, int order)
+{
+    const ELPH_float maxarg = 200.0;
+    if (order == -99)
+    {
+        if (x < -maxarg)
+        {
+            return 0.0;
+        }
+        if (x > maxarg)
+        {
+            return 1.0;
+        }
+        return 1.0 / (1.0 + exp(-x));
+    }
+    if (order == -1)
+    {
+        const ELPH_float xp = x - 1.0 / ELPH_SQRT2;
+        const ELPH_float arg = MIN(maxarg, xp * xp);
+        return 0.5 * erf(xp) + 1.0 / sqrt(2.0 * ELPH_PI) * exp(-arg) + 0.5;
+    }
+
+    const ELPH_float arg = -x;
+    ELPH_float wg = (arg < sqrt(maxarg)) ? (0.5 * erfc(arg)) : 0.0;
+    if (order <= 0)
+    {
+        return wg;
+    }
+
+    ELPH_float hd = 0.0;
+    const ELPH_float x2 = MIN(maxarg, x * x);
+    ELPH_float hp = exp(-x2);
+    int ni = 0;
+    ELPH_float a = 1.0 / sqrt(ELPH_PI);
+    for (int i = 1; i <= order; ++i)
+    {
+        hd = 2.0 * x * hp - 2.0 * ni * hd;
+        ++ni;
+        a = -a / (i * 4.0);
+        wg -= a * hd;
+        hp = 2.0 * x * hd - 2.0 * ni * hp;
+        ++ni;
+    }
+    return wg;
+}
+
+static void init_hubbard_band_occ_root(int dbid, const char* xml_path,
+                                       const ELPH_float nelec_db1,
+                                       const struct Lattice* lattice,
+                                       struct Hubbard* hub)
+{
+    if (!hub->is_hubbard || lattice->start_band != 1)
+    {
+        return;
+    }
+
+    ELPH_float nelec_xml = 0.0;
+    ELPH_float fermi_ha = 0.0;
+    ELPH_float degauss_ha = 0.0;
+    bool is_smearing = false;
+    bool have_fermi = false;
+    int smearing_order = 0;
+    parse_qexml_band_occ_info(xml_path, &nelec_xml, &is_smearing, &have_fermi,
+                              &fermi_ha, &degauss_ha, &smearing_order);
+
+    const ELPH_float nelec = (nelec_xml > ELPH_EPS) ? nelec_xml : nelec_db1;
+    const ND_int nspin = lattice->nspin;
+    const ND_int nibz = lattice->nkpts_iBZ;
+    const ND_int nb_tot = lattice->total_bands;
+    const ND_int nbnds = lattice->nbnds;
+    if (nspin <= 0 || nibz <= 0 || nbnds <= 0 || nb_tot < nbnds)
+    {
+        return;
+    }
+
+    ELPH_float* eigvals = malloc(sizeof(ELPH_float) * nspin * nibz * nb_tot);
+    CHECK_ALLOC(eigvals);
+    quick_read(dbid, "EIGENVALUES", eigvals);
+
+    ELPH_float* occ = calloc(nspin * nibz * nbnds, sizeof(ELPH_float));
+    CHECK_ALLOC(occ);
+    bool ok = false;
+
+    if (!is_smearing)
+    {
+        if (nspin == 1)
+        {
+            const ELPH_float occ_per_state =
+                (lattice->nspinor == 2) ? 1.0 : 2.0;
+            const ND_int nocc = llround(nelec / occ_per_state);
+            if (fabs(nelec - nocc * occ_per_state) < ELPH_EPS6 && nbnds >= nocc)
+            {
+                for (ND_int ik = 0; ik < nibz; ++ik)
+                {
+                    for (ND_int ib = 0; ib < nocc; ++ib)
+                    {
+                        occ[ik * nbnds + ib] = 1.0;
+                    }
+                }
+                ok = true;
+            }
+        }
+        else if (have_fermi)
+        {
+            ok = true;
+            for (ND_int is = 0; is < nspin && ok; ++is)
+            {
+                for (ND_int ik = 0; ik < nibz && ok; ++ik)
+                {
+                    const ELPH_float* ev = eigvals + (is * nibz + ik) * nb_tot;
+                    for (ND_int ib = 0; ib < nbnds; ++ib)
+                    {
+                        if (ev[ib] <= fermi_ha + ELPH_EPS)
+                        {
+                            occ[(is * nibz + ik) * nbnds + ib] = 1.0;
+                        }
+                    }
+                    if (nbnds < nb_tot && ev[nbnds] <= fermi_ha + ELPH_EPS)
+                    {
+                        ok = false;
+                    }
+                }
+            }
+        }
+    }
+    else if (have_fermi && degauss_ha > ELPH_EPS6)
+    {
+        ok = true;
+        for (ND_int is = 0; is < nspin && ok; ++is)
+        {
+            for (ND_int ik = 0; ik < nibz && ok; ++ik)
+            {
+                const ELPH_float* ev = eigvals + (is * nibz + ik) * nb_tot;
+                for (ND_int ib = 0; ib < nbnds; ++ib)
+                {
+                    occ[(is * nibz + ik) * nbnds + ib] = wgauss_qe(
+                        (fermi_ha - ev[ib]) / degauss_ha, smearing_order);
+                }
+                if (nbnds < nb_tot &&
+                    occ[(is * nibz + ik) * nbnds + (nbnds - 1)] > ELPH_EPS)
+                {
+                    ok = false;
+                }
+            }
+        }
+    }
+
+    free(eigvals);
+    if (ok)
+    {
+        hub->has_occ = true;
+        hub->band_occ = occ;
+    }
+    else
+    {
+        free(occ);
+    }
+}
+
 void read_and_alloc_save_data(char* SAVEdir, const struct ELPH_MPI_Comms* Comm,
                               ND_int start_band, ND_int end_band,
                               struct WFC** wfcs, char* ph_save_dir,
@@ -436,6 +595,16 @@ void read_and_alloc_save_data(char* SAVEdir, const struct ELPH_MPI_Comms* Comm,
     {
         quick_read(dbid, "G-VECTORS", totalGvecs);
         quick_read(dbid, "WFC_GRID", Gvecidxs);
+        if (dft_code == DFT_CODE_QE && pseudo->hubbard->is_hubbard)
+        {
+            char* xml_path = malloc(temp_str_len);
+            CHECK_ALLOC(xml_path);
+            cwk_path_join(ph_save_dir, "data-file-schema.xml", xml_path,
+                          temp_str_len);
+            init_hubbard_band_occ_root(dbid, xml_path, dimensions[14], lattice,
+                                       pseudo->hubbard);
+            free(xml_path);
+        }
         if ((retval = nc_close(dbid)))
         {
             ERR(retval);
@@ -620,13 +789,28 @@ void read_and_alloc_save_data(char* SAVEdir, const struct ELPH_MPI_Comms* Comm,
 
     if (pseudo->hubbard->is_hubbard)
     {
-        if (lattice->nspinor != 1)
+        if ((lattice->nspin != 1 && lattice->nspin != 2) ||
+            (lattice->nspinor != 1 && lattice->nspinor != 2) ||
+            (lattice->nspin == 2 && lattice->nspinor != 1))
         {
-            error_msg(
-                "DFT+U Hubbard electron-phonon currently supports only "
-                "collinear (nspinor == 1) calculations.");
+            error_msg("Unsupported (nspin, nspinor) combination for DFT+U.");
         }
-        const ND_int ns_size = lattice->natom * lattice->nspin *
+        if (lattice->nspinor == 2)
+        {
+            for (ND_int it = 0; it < pseudo->ntype; ++it)
+            {
+                if (fabs(pseudo->hubbard->J0[it]) > ELPH_EPS)
+                {
+                    error_msg(
+                        "Hubbard_J0 is not supported with non-collinear spin "
+                        "(nspinor == 2).");
+                }
+            }
+        }
+        pseudo->hubbard->nspin_hub =
+            (lattice->nspinor == 2) ? 4 : lattice->nspin;
+
+        const ND_int ns_size = lattice->natom * pseudo->hubbard->nspin_hub *
                                pseudo->hubbard->ldim * pseudo->hubbard->ldim;
         if (Comm->commW_rank == 0)
         {
@@ -636,12 +820,30 @@ void read_and_alloc_save_data(char* SAVEdir, const struct ELPH_MPI_Comms* Comm,
         else
         {
             free(pseudo->hubbard->ns);
-            pseudo->hubbard->ns = malloc(sizeof(ELPH_float) * ns_size);
+            pseudo->hubbard->ns = malloc(sizeof(ELPH_cmplx) * ns_size);
             CHECK_ALLOC(pseudo->hubbard->ns);
         }
-        mpi_error = MPI_Bcast(pseudo->hubbard->ns, ns_size, ELPH_MPI_float, 0,
+        mpi_error = MPI_Bcast(pseudo->hubbard->ns, ns_size, ELPH_MPI_cmplx, 0,
                               Comm->commW);
         MPI_error_msg(mpi_error);
+
+        mpi_error =
+            MPI_Bcast(&pseudo->hubbard->has_occ, 1, MPI_C_BOOL, 0, Comm->commW);
+        MPI_error_msg(mpi_error);
+        if (pseudo->hubbard->has_occ)
+        {
+            const ND_int occ_size =
+                lattice->nspin * lattice->nkpts_iBZ * lattice->nbnds;
+            if (Comm->commW_rank != 0)
+            {
+                pseudo->hubbard->band_occ =
+                    malloc(sizeof(ELPH_float) * occ_size);
+                CHECK_ALLOC(pseudo->hubbard->band_occ);
+            }
+            mpi_error = MPI_Bcast(pseudo->hubbard->band_occ, occ_size,
+                                  ELPH_MPI_float, 0, Comm->commW);
+            MPI_error_msg(mpi_error);
+        }
 
         create_radial_proj_table("atomic", wfc_temp, lattice, pseudo, true,
                                  Comm);

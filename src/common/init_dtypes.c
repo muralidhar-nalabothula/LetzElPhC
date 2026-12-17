@@ -101,7 +101,11 @@ void init_Hubbard_type(struct Hubbard* hubbard)
     hubbard->n = NULL;
     hubbard->l = NULL;
     hubbard->upf_proj_idx = NULL;
+    hubbard->upf_proj_idx2 = NULL;
+    hubbard->nspin_hub = 0;
     hubbard->ns = NULL;
+    hubbard->has_occ = false;
+    hubbard->band_occ = NULL;
 
     return;
 }

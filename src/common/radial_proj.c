@@ -250,7 +250,8 @@ static bool should_tabulate_channel(enum Radial_proj_kind kind,
             {
                 return false;
             }
-            return ichan == hub->upf_proj_idx[itype];
+            return ichan == hub->upf_proj_idx[itype] ||
+                   (hub->upf_proj_idx2 && ichan == hub->upf_proj_idx2[itype]);
         }
         return set->weight[ichan] >= 0.0;
     }
@@ -689,4 +690,44 @@ void compute_radial_proj_pw(const char* key, const struct Pseudo* pseudo,
             }
         }
     }
+}
+
+void compute_hubbard_atomic_proj_pw(const struct Pseudo* pseudo,
+                                    const ELPH_float* kplusG_cart, ND_int npw,
+                                    const ELPH_float* atom_pos, ND_int itype,
+                                    bool conj_proj, bool with_deriv,
+                                    ELPH_cmplx* proj_G)
+{
+    const struct Hubbard* hub = pseudo->hubbard;
+    const int idx1 = hub->upf_proj_idx[itype];
+    const int idx2 = hub->upf_proj_idx2 ? hub->upf_proj_idx2[itype] : -1;
+
+    compute_radial_proj_pw("atomic", pseudo, kplusG_cart, npw, atom_pos, itype,
+                           idx1, true, true, conj_proj, with_deriv, proj_G);
+    if (idx2 < 0)
+    {
+        return;
+    }
+
+    // Fully relativistic UPFs with has_so split l > 0 shells into j = l + 1/2
+    // and j = l - 1/2; QE's DFT+U atomic projectors average both with
+    // degeneracy weights (l + 1) / (2l + 1) and l / (2l + 1).
+    const int l = hub->l[itype];
+    const ND_int ncomp = with_deriv ? 4 : 1;
+    const ND_int ntot = (2 * l + 1) * ncomp * npw;
+
+    ELPH_cmplx* buf_jm = malloc(sizeof(ELPH_cmplx) * ntot);
+    CHECK_ALLOC(buf_jm);
+
+    compute_radial_proj_pw("atomic", pseudo, kplusG_cart, npw, atom_pos, itype,
+                           idx2, true, true, conj_proj, with_deriv, buf_jm);
+
+    const ELPH_float wp = (l + 1.0) / (2.0 * l + 1.0);
+    const ELPH_float wm = l / (2.0 * l + 1.0);
+    for (ND_int i = 0; i < ntot; ++i)
+    {
+        proj_G[i] = wp * proj_G[i] + wm * buf_jm[i];
+    }
+
+    free(buf_jm);
 }

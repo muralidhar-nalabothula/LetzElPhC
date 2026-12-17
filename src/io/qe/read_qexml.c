@@ -843,12 +843,15 @@ void parse_qexml_hubbard(const char* xml_file, ND_int ntype,
     CHECK_ALLOC(hubbard->l);
     hubbard->upf_proj_idx = malloc(sizeof(int) * ntype);
     CHECK_ALLOC(hubbard->upf_proj_idx);
+    hubbard->upf_proj_idx2 = malloc(sizeof(int) * ntype);
+    CHECK_ALLOC(hubbard->upf_proj_idx2);
 
     for (ND_int it = 0; it < ntype; ++it)
     {
         hubbard->n[it] = -1;
         hubbard->l[it] = -1;
         hubbard->upf_proj_idx[it] = -1;
+        hubbard->upf_proj_idx2[it] = -1;
     }
 
     for (ezxml_t hu = ezxml_child(dftu_xml, "Hubbard_U"); hu;
@@ -958,6 +961,108 @@ void parse_qexml_hubbard(const char* xml_file, ND_int ntype,
     }
 
     free(species_names);
+    ezxml_free(qexml);
+    fclose(fp);
+}
+
+void parse_qexml_band_occ_info(const char* xml_file, ELPH_float* nelec,
+                               bool* is_smearing, bool* have_fermi,
+                               ELPH_float* fermi_energy, ELPH_float* degauss,
+                               int* smearing_order)
+{
+    *nelec = 0.0;
+    *is_smearing = false;
+    *have_fermi = false;
+    *fermi_energy = 0.0;
+    *degauss = 0.0;
+    *smearing_order = 0;
+
+    FILE* fp = fopen(xml_file, "r");
+    if (fp == NULL)
+    {
+        return;
+    }
+    ezxml_t qexml = ezxml_parse_fp(fp);
+    if (qexml == NULL)
+    {
+        fclose(fp);
+        return;
+    }
+
+    ezxml_t bs = ezxml_get(qexml, "output", 0, "band_structure", -1);
+    if (!bs)
+    {
+        ezxml_free(qexml);
+        fclose(fp);
+        return;
+    }
+
+    ezxml_t nelec_xml = ezxml_get(bs, "nelec", -1);
+    if (nelec_xml && nelec_xml->txt)
+    {
+        *nelec = atof(nelec_xml->txt);
+    }
+
+    ezxml_t ef_xml = ezxml_get(bs, "fermi_energy", -1);
+    if (!ef_xml || !ef_xml->txt)
+    {
+        ef_xml = ezxml_get(bs, "highestOccupiedLevel", -1);
+    }
+    if (ef_xml && ef_xml->txt)
+    {
+        *have_fermi = true;
+        *fermi_energy = atof(ef_xml->txt);
+    }
+
+    ezxml_t kind_xml = ezxml_get(bs, "occupations_kind", -1);
+    if (kind_xml && kind_xml->txt)
+    {
+        char kind_buf[64];
+        trim_ws_copy(kind_xml->txt, kind_buf, sizeof(kind_buf));
+        lowercase_str(kind_buf);
+        if (strcmp(kind_buf, "smearing") == 0)
+        {
+            *is_smearing = true;
+        }
+    }
+
+    ezxml_t smear_xml = ezxml_get(bs, "smearing", -1);
+    if (smear_xml)
+    {
+        const char* dg_str = ezxml_attr(smear_xml, "degauss");
+        if (dg_str)
+        {
+            *degauss = atof(dg_str);
+        }
+        if (smear_xml->txt)
+        {
+            char sm_buf[64];
+            trim_ws_copy(smear_xml->txt, sm_buf, sizeof(sm_buf));
+            lowercase_str(sm_buf);
+            if (strcmp(sm_buf, "mp") == 0 ||
+                strcmp(sm_buf, "methfessel-paxton") == 0 ||
+                strcmp(sm_buf, "m-p") == 0)
+            {
+                *smearing_order = 1;
+            }
+            else if (strcmp(sm_buf, "mv") == 0 || strcmp(sm_buf, "m-v") == 0 ||
+                     strcmp(sm_buf, "marzari-vanderbilt") == 0 ||
+                     strcmp(sm_buf, "cold") == 0)
+            {
+                *smearing_order = -1;
+            }
+            else if (strcmp(sm_buf, "fd") == 0 || strcmp(sm_buf, "f-d") == 0 ||
+                     strcmp(sm_buf, "fermi-dirac") == 0)
+            {
+                *smearing_order = -99;
+            }
+            else
+            {
+                *smearing_order = 0;
+            }
+        }
+    }
+
     ezxml_free(qexml);
     fclose(fp);
 }

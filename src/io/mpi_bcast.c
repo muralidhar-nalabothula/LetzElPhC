@@ -277,6 +277,9 @@ void Bcast_hubbard_params(struct Hubbard* hubbard, bool alloc_mem, int root,
 
         hubbard->upf_proj_idx = malloc(sizeof(int) * ntype);
         CHECK_ALLOC(hubbard->upf_proj_idx);
+
+        hubbard->upf_proj_idx2 = malloc(sizeof(int) * ntype);
+        CHECK_ALLOC(hubbard->upf_proj_idx2);
     }
 
     mpi_error =
@@ -299,5 +302,8 @@ void Bcast_hubbard_params(struct Hubbard* hubbard, bool alloc_mem, int root,
     MPI_error_msg(mpi_error);
 
     mpi_error = MPI_Bcast(hubbard->upf_proj_idx, ntype, MPI_INT, root, comm);
+    MPI_error_msg(mpi_error);
+
+    mpi_error = MPI_Bcast(hubbard->upf_proj_idx2, ntype, MPI_INT, root, comm);
     MPI_error_msg(mpi_error);
 }

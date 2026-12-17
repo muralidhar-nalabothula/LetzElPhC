@@ -267,13 +267,24 @@ struct Hubbard
     int* upf_proj_idx;
     // (ntype) orbital index in
     // loc_pseudo[itype].radial_proj[RADIAL_PROJ_ATOMIC]
+    int* upf_proj_idx2;
+    // (ntype) optional j = l - 1/2 companion index for spin-orbit UPFs (-1 if
+    // unused)
     int lmax;
     // maximum Hubbard angular momentum (-1 if none)
     ND_int ldim;
     // 2 * lmax + 1 (0 if not Hubbard)
-    ELPH_float* ns;
+    ND_int nspin_hub;
+    // spin-block dimension of Hubbard ns/dns: nspin (1 or 2) if nspinor == 1,
+    // 4 ((up,up),(up,dn),(dn,up),(dn,dn)) if nspinor == 2
+    ELPH_cmplx* ns;
     // ground-state occupation matrix from occup.txt
-    // shape: (natom, nspin, ldim, ldim)
+    // shape: (natom, nspin_hub, ldim, ldim)
+    bool has_occ;
+    // true if full occupied-manifold occupations are available in band_occ
+    ELPH_float* band_occ;
+    // per-spin occupation numbers in [0, 1] of shape (nspin, nkpts_iBZ, nbnds)
+    // used as fallback to compute bare dns when ph_save lacks dnsbare*
     // -------------------------------------------------------
 };
 

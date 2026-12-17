@@ -25,3 +25,9 @@ void compute_radial_proj_pw(const char* key, const struct Pseudo* pseudo,
                             ND_int ichan, bool include_il_phase,
                             bool qe_ylm_order, bool conj_proj, bool with_deriv,
                             ELPH_cmplx* proj_G);
+
+void compute_hubbard_atomic_proj_pw(const struct Pseudo* pseudo,
+                                    const ELPH_float* kplusG_cart, ND_int npw,
+                                    const ELPH_float* atom_pos, ND_int itype,
+                                    bool conj_proj, bool with_deriv,
+                                    ELPH_cmplx* proj_G);

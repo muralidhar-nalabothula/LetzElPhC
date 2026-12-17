@@ -116,7 +116,8 @@ void elph_driver(const char* ELPH_input_file, enum ELPH_dft_code dft_code,
     ELPH_cmplx* dnsscf_mode = NULL;
     if (use_hubbard)
     {
-        const ND_int dns_len = nmodes * lattice->natom * lattice->nspin *
+        const ND_int dns_len = nmodes * lattice->natom *
+                               pseudo->hubbard->nspin_hub *
                                pseudo->hubbard->ldim * pseudo->hubbard->ldim;
         dnsbare_cart = malloc(sizeof(ELPH_cmplx) * dns_len);
         CHECK_ALLOC(dnsbare_cart);
@@ -230,8 +231,8 @@ void elph_driver(const char* ELPH_input_file, enum ELPH_dft_code dft_code,
             // part of pseudo
             if (use_hubbard)
             {
-                get_hubbard_dns_qe(input_data->ph_save_dir, iqpt_iBZg, lattice,
-                                   pseudo->hubbard, eigVec, use_hub_scf,
+                get_hubbard_dns_qe(input_data->ph_save_dir, iqpt_iBZg, wfcs,
+                                   lattice, pseudo, eigVec, use_hub_scf,
                                    dnsbare_cart, dnsscf_mode, mpi_comms);
                 symmetrize_dnsbare_qe(phonon->qpts_iBZ + iqpt_iBZg * 3, lattice,
                                       phonon, pseudo, dnsbare_cart);

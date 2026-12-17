@@ -150,7 +150,9 @@ void free_Hubbard_type(struct Hubbard* hubbard)
     free(hubbard->n);
     free(hubbard->l);
     free(hubbard->upf_proj_idx);
+    free(hubbard->upf_proj_idx2);
     free(hubbard->ns);
+    free(hubbard->band_occ);
 
     hubbard->species_has_hubbard = NULL;
     hubbard->U = NULL;
@@ -159,7 +161,11 @@ void free_Hubbard_type(struct Hubbard* hubbard)
     hubbard->n = NULL;
     hubbard->l = NULL;
     hubbard->upf_proj_idx = NULL;
+    hubbard->upf_proj_idx2 = NULL;
+    hubbard->nspin_hub = 0;
     hubbard->ns = NULL;
+    hubbard->has_occ = false;
+    hubbard->band_occ = NULL;
 
     return;
 }
