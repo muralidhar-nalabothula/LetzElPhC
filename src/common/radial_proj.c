@@ -89,7 +89,7 @@ ELPH_float sph_bes_l(const int l, const ELPH_float x)
     }
 
     const ELPH_float ax = fabs(x);
-    if (ax < 1e-10)
+    if (ax < ELPH_EPS6)
     {
         if (l == 0)
         {
@@ -139,7 +139,7 @@ ELPH_float sph_bes_l(const int l, const ELPH_float x)
         {
             term *= mx2_half / (1.0 * k * (2 * l + 2 * k + 1));
             sum += term;
-            if (fabs(term) <= 1e-16 * fabs(sum))
+            if (fabs(term) <= ELPH_EPS6 * ELPH_EPS6 * fabs(sum))
             {
                 break;
             }
@@ -303,10 +303,10 @@ static ND_int prepare_channel_radial(enum Radial_proj_kind kind,
             aux_r[ir] = chi_src[ir] * chi_src[ir];
         }
         const ELPH_float norm2 = simpson(aux_r, lp->rab_grid, chan_ngrid);
-        if (norm2 > 1e-16)
+        if (norm2 > ELPH_EPS6 * ELPH_EPS6)
         {
             const ELPH_float norm = sqrt(norm2);
-            if (norm > 1e-8 && fabs(norm - 1.0) > 1e-6)
+            if (norm > ELPH_EPS6 && fabs(norm - 1.0) > ELPH_EPS6)
             {
                 norm_inv = 1.0 / norm;
             }
@@ -335,7 +335,7 @@ static ND_int prepare_channel_radial(enum Radial_proj_kind kind,
                 const ELPH_float j2 = set->j[iw2];
                 const ND_int wfc2_ngrid = MIN(set->ngrid[iw2], ngrid);
                 if (wfc2_ngrid == chan_ngrid && strcmp(lbl1, lbl2) == 0 &&
-                    fabs(fabs(j1 - j2) - 1.0) < 1e-4)
+                    fabs(fabs(j1 - j2) - 1.0) < ELPH_EPS)
                 {
                     const ELPH_float* chi2 = set->radial + iw2 * ngrid;
                     ELPH_float norm2_inv = 1.0;
@@ -347,10 +347,10 @@ static ND_int prepare_channel_radial(enum Radial_proj_kind kind,
                         }
                         const ELPH_float s2 =
                             simpson(aux_r, lp->rab_grid, wfc2_ngrid);
-                        if (s2 > 1e-16)
+                        if (s2 > ELPH_EPS6 * ELPH_EPS6)
                         {
                             const ELPH_float n2 = sqrt(s2);
-                            if (n2 > 1e-8 && fabs(n2 - 1.0) > 1e-6)
+                            if (n2 > ELPH_EPS6 && fabs(n2 - 1.0) > ELPH_EPS6)
                             {
                                 norm2_inv = 1.0 / n2;
                             }

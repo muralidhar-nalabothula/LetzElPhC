@@ -15,6 +15,7 @@ Kleinman-Bylander projectors ("kb").
 #include <stdlib.h>
 #include <string.h>
 
+#include "common/constants.h"
 #include "common/dtypes.h"
 #include "common/error.h"
 #include "common/free_dtypes.h"
@@ -285,16 +286,16 @@ static void canonicalize_kb_projectors(struct Radial_proj_set* kb, ND_int ngrid,
             {
                 max_offdiag = abs_val;
             }
-            if (abs_val > 1e-12 &&
+            if (abs_val > ELPH_EPS6 &&
                 (kb->l[i] != kb->l[k] ||
-                 (has_so && fabs(kb->j[i] - kb->j[k]) > 1e-4)))
+                 (has_so && fabs(kb->j[i] - kb->j[k]) > ELPH_EPS)))
             {
                 error_msg("Unsupported cross-(l,j) coupling in UPF PP_DIJ");
             }
         }
     }
 
-    if (max_offdiag <= 1e-12)
+    if (max_offdiag <= ELPH_EPS6)
     {
         memcpy(kb->radial, beta_raw, sizeof(ELPH_float) * nbeta * ngrid);
         for (ND_int ib = 0; ib < nbeta; ++ib)
@@ -325,7 +326,7 @@ static void canonicalize_kb_projectors(struct Radial_proj_set* kb, ND_int ngrid,
                 continue;
             }
             if (kb->l[k] == kb->l[i] &&
-                (!has_so || fabs(kb->j[k] - kb->j[i]) <= 1e-4))
+                (!has_so || fabs(kb->j[k] - kb->j[i]) <= ELPH_EPS))
             {
                 grp[m++] = k;
                 done[k] = true;
@@ -337,7 +338,7 @@ static void canonicalize_kb_projectors(struct Radial_proj_set* kb, ND_int ngrid,
         {
             for (ND_int b = a + 1; b < m; ++b)
             {
-                if (fabs(dij[grp[a] * nbeta + grp[b]]) > 1e-12)
+                if (fabs(dij[grp[a] * nbeta + grp[b]]) > ELPH_EPS6)
                 {
                     grp_diag = false;
                     break;

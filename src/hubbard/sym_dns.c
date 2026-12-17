@@ -47,7 +47,7 @@ static bool invert_real_matrix(const int n, double* mat)
                 piv = row;
             }
         }
-        if (max_val < 1.0e-10)
+        if (max_val < ELPH_EPS6)
         {
             free(aug);
             return false;
@@ -205,7 +205,7 @@ static void compute_dmat_l(const int l, const ELPH_float* rmat,
                 dot += d1 * d2;
             }
             const double expected = (m1 == m2) ? 1.0 : 0.0;
-            if (fabs(dot - expected) > 1.0e-4)
+            if (fabs(dot - expected) > 10.0 * ELPH_EPS)
             {
                 error_msg(
                     "Wigner D_l matrix in symmetrize_dnsbare_qe not "
@@ -363,7 +363,7 @@ void symmetrize_dnsbare_qe(const ELPH_float* qpt_crys,
         {
             qrot_crys[k] = qrot_crys[k] / (2.0 * ELPH_PI) - qpt_crys[k];
         }
-        if (is_crys_integer(qrot_crys, 1.0e-5))
+        if (is_crys_integer(qrot_crys, ELPH_EPS))
         {
             gq_syms[nsymq++] = isym;
         }
@@ -378,7 +378,7 @@ void symmetrize_dnsbare_qe(const ELPH_float* qpt_crys,
     // Check inversion/time-reversal partner q -> -q (2*q in Z^3).
     ELPH_float two_q[3] = {2.0 * qpt_crys[0], 2.0 * qpt_crys[1],
                            2.0 * qpt_crys[2]};
-    const bool minus_q = (!hub->noinv) && is_crys_integer(two_q, 1.0e-5);
+    const bool minus_q = (!hub->noinv) && is_crys_integer(two_q, ELPH_EPS);
 
     if (nsymq == 1 && !minus_q)
     {
@@ -406,7 +406,7 @@ void symmetrize_dnsbare_qe(const ELPH_float* qpt_crys,
                     }
                 }
             }
-            if (max_diff < 1.0e-4)
+            if (max_diff < 10.0 * ELPH_EPS)
             {
                 gq_mq_idx = igq;
                 break;
@@ -479,7 +479,7 @@ void symmetrize_dnsbare_qe(const ELPH_float* qpt_crys,
                 {
                     diff_crys[k] /= (2.0 * ELPH_PI);
                 }
-                if (is_crys_integer(diff_crys, 1.0e-4))
+                if (is_crys_integer(diff_crys, 10.0 * ELPH_EPS))
                 {
                     found_nb = nb;
                     break;
