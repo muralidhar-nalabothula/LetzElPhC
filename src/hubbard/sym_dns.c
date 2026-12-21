@@ -28,7 +28,7 @@ static bool is_crys_integer(const ELPH_float* vec_crys, const ELPH_float tol)
 static bool invert_real_matrix(const int n, double* mat)
 {
     // Gauss-Jordan elimination with partial pivoting (n <= 2*lmax+1).
-    double* aug = calloc(sizeof(double) * n * n, 1);
+    double* aug = calloc(n * n, sizeof(double));
     CHECK_ALLOC(aug);
     for (int i = 0; i < n; ++i)
     {
