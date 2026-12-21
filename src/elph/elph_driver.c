@@ -14,6 +14,7 @@ THe starting point for the entire code
 #include "common/dtypes.h"
 #include "common/error.h"
 #include "common/init_dtypes.h"
+#include "common/numerical_func.h"
 #include "common/parallel.h"
 #include "common/print_info.h"
 #include "dvloc/dvloc.h"
@@ -112,20 +113,20 @@ void elph_driver(const char* ELPH_input_file, enum ELPH_dft_code dft_code,
     const bool use_hubbard = kernel->non_loc && pseudo->hubbard->is_hubbard;
     const bool use_hub_scf =
         use_hubbard && (kernel->screening == ELPH_DFPT_SCREENING);
+    ND_int dns_rest_len = 0;
+    ND_int dns_len = 0;
     ELPH_cmplx* dnsbare_cart = NULL;
-    ELPH_cmplx* dnsscf_mode = NULL;
+    ELPH_cmplx* dnsbare_internal_cache = NULL;
+    ELPH_cmplx* dns_tot_mode = NULL;
     if (use_hubbard)
     {
-        const ND_int dns_len = nmodes * lattice->natom *
-                               pseudo->hubbard->nspin_hub *
-                               pseudo->hubbard->ldim * pseudo->hubbard->ldim;
+        dns_rest_len = lattice->natom * pseudo->hubbard->nspin_hub *
+                       pseudo->hubbard->ldim * pseudo->hubbard->ldim;
+        dns_len = nmodes * dns_rest_len;
         dnsbare_cart = malloc(sizeof(ELPH_cmplx) * dns_len);
         CHECK_ALLOC(dnsbare_cart);
-        if (use_hub_scf)
-        {
-            dnsscf_mode = malloc(sizeof(ELPH_cmplx) * dns_len);
-            CHECK_ALLOC(dnsscf_mode);
-        }
+        dns_tot_mode = malloc(sizeof(ELPH_cmplx) * dns_len);
+        CHECK_ALLOC(dns_tot_mode);
     }
 
     int ncid_elph, ncid_dmat, nc_err;
@@ -231,11 +232,28 @@ void elph_driver(const char* ELPH_input_file, enum ELPH_dft_code dft_code,
             // part of pseudo
             if (use_hubbard)
             {
+                bool dnsbare_from_file = false;
                 get_hubbard_dns_qe(input_data->ph_save_dir, iqpt_iBZg, wfcs,
                                    lattice, pseudo, eigVec, use_hub_scf,
-                                   dnsbare_cart, dnsscf_mode, mpi_comms);
+                                   dnsbare_internal_cache, dnsbare_cart,
+                                   use_hub_scf ? dns_tot_mode : NULL,
+                                   &dnsbare_from_file, mpi_comms);
+                if (!dnsbare_from_file && dnsbare_internal_cache == NULL)
+                {
+                    dnsbare_internal_cache =
+                        malloc(sizeof(ELPH_cmplx) * dns_len);
+                    CHECK_ALLOC(dnsbare_internal_cache);
+                    memcpy(dnsbare_internal_cache, dnsbare_cart,
+                           sizeof(ELPH_cmplx) * dns_len);
+                }
+                // QE's dnsbare* file stores unsymmetrized values (before
+                // sym_dns_wrapper), so both QE and internal dnsbare must be
+                // symmetrized over the small group of q.
                 symmetrize_dnsbare_qe(phonon->qpts_iBZ + iqpt_iBZg * 3, lattice,
                                       phonon, pseudo, dnsbare_cart);
+                matmul_cmplx('N', 'N', eigVec, dnsbare_cart, dns_tot_mode, 1.0,
+                             use_hub_scf ? 1.0 : 0.0, nmodes, dns_rest_len,
+                             dns_rest_len, nmodes, dns_rest_len, nmodes);
             }
         }
         else
@@ -315,8 +333,7 @@ void elph_driver(const char* ELPH_input_file, enum ELPH_dft_code dft_code,
         compute_and_write_elphq(wfcs, lattice, pseudo, phonon, iqpt_iBZg,
                                 eigVec, dVscf, ncid_elph, varid_elph, ncid_dmat,
                                 varid_dmat, kernel->non_loc,
-                                input_data->kminusq, dnsbare_cart, dnsscf_mode,
-                                use_hub_scf, mpi_comms);
+                                input_data->kminusq, dns_tot_mode, mpi_comms);
     }
 
     free(eig_Sq);
@@ -362,7 +379,8 @@ void elph_driver(const char* ELPH_input_file, enum ELPH_dft_code dft_code,
 
     int World_rank_tmp = mpi_comms->commW_rank;
     // ELPH_cmplx Ry2Ha = pow(2,-1.5);
-    free(dnsscf_mode);
+    free(dns_tot_mode);
+    free(dnsbare_internal_cache);
     free(dnsbare_cart);
     free(omega_ph);
     free(eigVec);

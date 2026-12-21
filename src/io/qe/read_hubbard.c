@@ -35,27 +35,35 @@ static bool parse_fortran_double(FILE* fp, const char delim, double* out)
 
     while (ch != EOF && ch != delim && !isspace((unsigned char)ch))
     {
-        if (pos + 1 < sizeof(buf))
+        if (pos + 1 >= sizeof(buf))
         {
-            if (ch == 'd' || ch == 'D')
-            {
-                ch = 'e';
-            }
-            buf[pos++] = ch;
+            return false;
         }
+        if (ch == 'd' || ch == 'D')
+        {
+            ch = 'e';
+        }
+        buf[pos++] = ch;
         ch = fgetc(fp);
     }
     buf[pos] = '\0';
 
-    while (ch != EOF && ch != delim)
+    if (delim != '\0')
     {
-        if (!isspace((unsigned char)ch))
+        while (ch != EOF && ch != delim)
+        {
+            if (!isspace((unsigned char)ch))
+            {
+                return false;
+            }
+            ch = fgetc(fp);
+        }
+        if (ch != delim)
         {
             return false;
         }
-        ch = fgetc(fp);
     }
-    if (ch != delim || pos == 0)
+    if (pos == 0)
     {
         return false;
     }
@@ -183,7 +191,7 @@ void read_occup_txt_qe(const char* occup_file, const struct Lattice* lattice,
                     else
                     {
                         double re = 0.0;
-                        if (fscanf(fp, "%lf", &re) != 1)
+                        if (!parse_fortran_double(fp, '\0', &re))
                         {
                             fclose(fp);
                             error_msg(
@@ -275,6 +283,7 @@ static void compute_dnsbare_internal_qe(const struct WFC* wfcs,
     const ND_int nk_bz = lattice->nkpts_BZ;
     const ND_int ldim = hub->ldim;
     const ND_int dns_len = nmodes * natom * nspin_hub * ldim * ldim;
+    CHECK_OVERFLOW_ERROR(dns_len, INT_MAX - 10);
     const ND_int nsets = nspin * nbnds;
     const ND_int ncols = nsets * nspinor;
 
@@ -289,15 +298,9 @@ static void compute_dnsbare_internal_qe(const struct WFC* wfcs,
         }
     }
 
-    ELPH_float* g_rot_cart =
-        malloc(sizeof(ELPH_float) * 3 * MAX(max_npw_loc, 1));
-    CHECK_ALLOC(g_rot_cart);
     ELPH_float* kg_rot_cart =
         malloc(sizeof(ELPH_float) * 3 * MAX(max_npw_loc, 1));
     CHECK_ALLOC(kg_rot_cart);
-    ELPH_float* kg_rot_crys =
-        malloc(sizeof(ELPH_float) * 3 * MAX(max_npw_loc, 1));
-    CHECK_ALLOC(kg_rot_crys);
 
     ELPH_cmplx* wfc_bz =
         malloc(sizeof(ELPH_cmplx) * MAX(nsets * nspinor * max_npw_loc, 1));
@@ -323,40 +326,34 @@ static void compute_dnsbare_internal_qe(const struct WFC* wfcs,
         const ELPH_float* symR = lattice->syms[isym].Rmat;
         const ELPH_float* sym_tau = lattice->syms[isym].tau;
         const bool timerev = lattice->syms[isym].time_rev;
-        const ELPH_float* k_cart = lattice->kpt_fullBZ + 3 * ikbz;
+        const ELPH_float* k_ibz = lattice->kpt_iredBZ + 3 * ik;
 
         const ND_int npw = wfcs[ik].npw_loc;
         const ELPH_float* g_ibz = wfcs[ik].gvec;
 
-        rotateGvecs(g_ibz, symR, npw, lattice->alat_vec, false, false, NULL,
-                    g_rot_cart);
         ELPH_OMP_PAR_FOR
         for (ND_int ig = 0; ig < npw; ++ig)
         {
-            kg_rot_cart[3 * ig + 0] = k_cart[0] + g_rot_cart[3 * ig + 0];
-            kg_rot_cart[3 * ig + 1] = k_cart[1] + g_rot_cart[3 * ig + 1];
-            kg_rot_cart[3 * ig + 2] = k_cart[2] + g_rot_cart[3 * ig + 2];
-        }
-        matmul_float('N', 'N', kg_rot_cart, lattice->alat_vec, kg_rot_crys, 1.0,
-                     0.0, 3, 3, 3, npw, 3, 3);
-
-        ELPH_float tau_crys[3];
-        MatVec3f(lattice->blat_vec, sym_tau, true, tau_crys);
-        for (int xi = 0; xi < 3; ++xi)
-        {
-            tau_crys[xi] /= (2.0 * ELPH_PI);
+            const ELPH_float* g_in = g_ibz + 3 * ig;
+            ELPH_float tmp_g[3] = {k_ibz[0] + g_in[0], k_ibz[1] + g_in[1],
+                                   k_ibz[2] + g_in[2]};
+            MatVec3f(symR, tmp_g, false, kg_rot_cart + 3 * ig);
         }
 
         ELPH_cmplx su2[4] = {1, 0, 0, 1};
         SU2mat(symR, nspinor, false, timerev, su2);
 
-        memcpy(wfc_bz, wfcs[ik].wfc, sizeof(ELPH_cmplx) * ncols * npw);
-        for (ND_int iset = 0; iset < nsets; ++iset)
+        if (npw > 0)
         {
-            ELPH_cmplx* wfc_tmp = wfc_bz + iset * nspinor * npw;
-            su2rotate(nspinor, npw, 1, su2, wfc_tmp);
-            apply_trans_wfc(tau_crys, kzero, nspinor, npw, kg_rot_crys, wfc_tmp,
-                            false);
+            memcpy(wfc_bz, wfcs[ik].wfc, sizeof(ELPH_cmplx) * ncols * npw);
+            ELPH_OMP_PAR_FOR
+            for (ND_int iset = 0; iset < nsets; ++iset)
+            {
+                ELPH_cmplx* wfc_tmp = wfc_bz + iset * nspinor * npw;
+                su2rotate(nspinor, npw, 1, su2, wfc_tmp);
+                apply_trans_wfc(sym_tau, kzero, nspinor, npw, kg_rot_cart,
+                                wfc_tmp, false);
+            }
         }
 
         const char blas_k = timerev ? 'T' : 'C';
@@ -371,14 +368,21 @@ static void compute_dnsbare_internal_qe(const struct WFC* wfcs,
             const int l = hub->l[itype];
             const ND_int ld = 2 * l + 1;
 
-            compute_hubbard_atomic_proj_pw(pseudo, kg_rot_cart, npw,
-                                           lattice->atomic_pos + 3 * ia, itype,
-                                           false, true, phi_G);
-
-            matmul_cmplx('N', blas_k, phi_G, wfc_bz, proj, 1.0, 0.0, npw, npw,
-                         ncols, 4 * ld, ncols, npw);
+            if (npw > 0)
+            {
+                compute_hubbard_atomic_proj_pw(pseudo, kg_rot_cart, npw,
+                                               lattice->atomic_pos + 3 * ia,
+                                               itype, false, true, phi_G);
+                matmul_cmplx('N', blas_k, phi_G, wfc_bz, proj, 1.0, 0.0, npw,
+                             npw, ncols, 4 * ld, ncols, npw);
+            }
+            else
+            {
+                memset(proj, 0, sizeof(ELPH_cmplx) * 4 * ld * ncols);
+            }
 
             const ND_int reduce_cnt = 4 * ld * ncols;
+            CHECK_OVERFLOW_ERROR(reduce_cnt, INT_MAX - 10);
             if (Comm->commK_rank == 0)
             {
                 int mpi_error =
@@ -389,7 +393,7 @@ static void compute_dnsbare_internal_qe(const struct WFC* wfcs,
             else
             {
                 int mpi_error =
-                    MPI_Reduce(proj, proj, reduce_cnt, ELPH_MPI_cmplx, MPI_SUM,
+                    MPI_Reduce(proj, NULL, reduce_cnt, ELPH_MPI_cmplx, MPI_SUM,
                                0, Comm->commK);
                 MPI_error_msg(mpi_error);
                 continue;
@@ -475,16 +479,15 @@ static void compute_dnsbare_internal_qe(const struct WFC* wfcs,
     free(proj);
     free(phi_G);
     free(wfc_bz);
-    free(kg_rot_crys);
     free(kg_rot_cart);
-    free(g_rot_cart);
 }
 
 void get_hubbard_dns_qe(const char* ph_save_dir, const ND_int iq_BZ,
                         const struct WFC* wfcs, struct Lattice* lattice,
                         const struct Pseudo* pseudo, const ELPH_cmplx* eigVec,
-                        const bool read_scf, ELPH_cmplx* dnsbare_cart,
-                        ELPH_cmplx* dnsscf_mode,
+                        const bool read_scf, const ELPH_cmplx* dnsbare_cache,
+                        ELPH_cmplx* dnsbare_cart, ELPH_cmplx* dnsscf_mode,
+                        bool* dnsbare_from_file,
                         const struct ELPH_MPI_Comms* Comm)
 {
     const struct Hubbard* hubbard = pseudo->hubbard;
@@ -523,15 +526,24 @@ void get_hubbard_dns_qe(const char* ph_save_dir, const ND_int iq_BZ,
         MPI_Bcast(&dnsbare_file_exists, 1, MPI_C_BOOL, 0, Comm->commQ);
     MPI_error_msg(mpi_error);
 
+    if (dnsbare_from_file)
+    {
+        *dnsbare_from_file = dnsbare_file_exists;
+    }
+
     if (dnsbare_file_exists)
     {
-        if (Comm->commRq_rank == 0)
+        if (Comm->commQ_rank == 0)
         {
             read_dnsbare_qe(tmp_path, lattice, hubbard, dnsbare_cart);
         }
         mpi_error =
-            MPI_Bcast(dnsbare_cart, dns_len, ELPH_MPI_cmplx, 0, Comm->commRq);
+            MPI_Bcast(dnsbare_cart, dns_len, ELPH_MPI_cmplx, 0, Comm->commQ);
         MPI_error_msg(mpi_error);
+    }
+    else if (dnsbare_cache != NULL)
+    {
+        memcpy(dnsbare_cart, dnsbare_cache, sizeof(ELPH_cmplx) * dns_len);
     }
     else
     {
@@ -540,7 +552,7 @@ void get_hubbard_dns_qe(const char* ph_save_dir, const ND_int iq_BZ,
 
     if (read_scf && dnsscf_mode != NULL)
     {
-        if (Comm->commRq_rank == 0)
+        if (Comm->commQ_rank == 0)
         {
             ELPH_cmplx* pat_vecs = malloc(sizeof(ELPH_cmplx) * nmodes * nmodes);
             CHECK_ALLOC(pat_vecs);
@@ -558,7 +570,7 @@ void get_hubbard_dns_qe(const char* ph_save_dir, const ND_int iq_BZ,
             free(pat_vecs);
         }
         mpi_error =
-            MPI_Bcast(dnsscf_mode, dns_len, ELPH_MPI_cmplx, 0, Comm->commRq);
+            MPI_Bcast(dnsscf_mode, dns_len, ELPH_MPI_cmplx, 0, Comm->commQ);
         MPI_error_msg(mpi_error);
     }
 

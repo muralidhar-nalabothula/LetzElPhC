@@ -13,6 +13,5 @@ void symmetrize_dnsbare_qe(const ELPH_float* qpt_crys,
 void add_elphHubbard(struct WFC* wfcs, struct Lattice* lattice,
                      struct Pseudo* pseudo, int ikq, int ik, int kqsym,
                      int ksym, const ELPH_cmplx* eigVec,
-                     const ELPH_cmplx* dnsbare_cart,
-                     const ELPH_cmplx* dnsscf_mode, bool include_scf,
-                     ELPH_cmplx* elph_kq_mn, const struct ELPH_MPI_Comms* Comm);
+                     const ELPH_cmplx* dns_tot_mode, ELPH_cmplx* elph_kq_mn,
+                     const struct ELPH_MPI_Comms* Comm);

@@ -12,6 +12,7 @@ This file contains function that parses data-file-schema.xml file
 
 #include "common/constants.h"
 #include "common/error.h"
+#include "common/free_dtypes.h"
 #include "common/init_dtypes.h"
 #include "common/string_func.h"
 #include "elphC.h"
@@ -733,6 +734,7 @@ static ND_int find_species_index_xml(const char* name,
 void parse_qexml_hubbard(const char* xml_file, ND_int ntype,
                          struct Hubbard* hubbard, char* hub_labels)
 {
+    free_Hubbard_type(hubbard);
     init_Hubbard_type(hubbard);
     hubbard->ntype = ntype;
 
@@ -854,6 +856,23 @@ void parse_qexml_hubbard(const char* xml_file, ND_int ntype,
         hubbard->upf_proj_idx2[it] = -1;
     }
 
+    for (ezxml_t ha = ezxml_child(dftu_xml, "Hubbard_alpha"); ha;
+         ha = ezxml_next(ha))
+    {
+        if (ha->txt && fabs(atof(ha->txt)) > ELPH_EPS)
+        {
+            error_msg("Hubbard_alpha is not supported");
+        }
+    }
+    for (ezxml_t hb = ezxml_child(dftu_xml, "Hubbard_beta"); hb;
+         hb = ezxml_next(hb))
+    {
+        if (hb->txt && fabs(atof(hb->txt)) > ELPH_EPS)
+        {
+            error_msg("Hubbard_beta is not supported");
+        }
+    }
+
     for (ezxml_t hu = ezxml_child(dftu_xml, "Hubbard_U"); hu;
          hu = ezxml_next(hu))
     {
@@ -870,6 +889,15 @@ void parse_qexml_hubbard(const char* xml_file, ND_int ntype,
         }
         // QE XML stores energies in Hartree; LetzElPhC uses Rydberg
         ELPH_float val_ry = ELPH_e2 * atof(hu->txt);
+        if (val_ry == 0.0)
+        {
+            continue;
+        }
+        if (hubbard->species_has_hubbard[it])
+        {
+            error_msg(
+                "Multiple Hubbard manifolds per species are not supported");
+        }
         int n_orb = -1;
         int l_orb = -1;
         char norm_lbl[16] = "";
@@ -880,10 +908,7 @@ void parse_qexml_hubbard(const char* xml_file, ND_int ntype,
         hubbard->U[it] = val_ry;
         hubbard->n[it] = n_orb;
         hubbard->l[it] = l_orb;
-        if (val_ry != 0.0)
-        {
-            hubbard->species_has_hubbard[it] = true;
-        }
+        hubbard->species_has_hubbard[it] = true;
         if (hub_labels)
         {
             strlcpy_custom(hub_labels + it * 16, norm_lbl, 16);
@@ -905,28 +930,37 @@ void parse_qexml_hubbard(const char* xml_file, ND_int ntype,
             error_msg("Unknown species in Hubbard_J0 of data-file-schema.xml");
         }
         ELPH_float val_ry = ELPH_e2 * atof(hj0->txt);
-        hubbard->J0[it] = val_ry;
-        if (val_ry != 0.0)
+        if (val_ry == 0.0)
         {
-            hubbard->species_has_hubbard[it] = true;
-            if (hubbard->l[it] < 0 && lbl)
+            continue;
+        }
+        hubbard->J0[it] = val_ry;
+        hubbard->species_has_hubbard[it] = true;
+        if (lbl)
+        {
+            int n_orb = -1;
+            int l_orb = -1;
+            char norm_lbl[16] = "";
+            if (parse_hubbard_shell_label(lbl, &n_orb, &l_orb, norm_lbl) != 0)
             {
-                int n_orb = -1;
-                int l_orb = -1;
-                char norm_lbl[16] = "";
-                if (parse_hubbard_shell_label(lbl, &n_orb, &l_orb, norm_lbl) !=
-                    0)
-                {
-                    error_msg(
-                        "Invalid Hubbard_J0 orbital label in "
-                        "data-file-schema.xml");
-                }
+                error_msg(
+                    "Invalid Hubbard_J0 orbital label in data-file-schema.xml");
+            }
+            if (hubbard->l[it] < 0)
+            {
                 hubbard->n[it] = n_orb;
                 hubbard->l[it] = l_orb;
                 if (hub_labels)
                 {
                     strlcpy_custom(hub_labels + it * 16, norm_lbl, 16);
                 }
+            }
+            else if (l_orb != hubbard->l[it] || n_orb != hubbard->n[it] ||
+                     (hub_labels &&
+                      strcmp(norm_lbl, hub_labels + it * 16) != 0))
+            {
+                error_msg(
+                    "Hubbard_J0 manifold does not match Hubbard_U manifold");
             }
         }
     }
@@ -966,14 +1000,16 @@ void parse_qexml_hubbard(const char* xml_file, ND_int ntype,
 }
 
 void parse_qexml_band_occ_info(const char* xml_file, ELPH_float* nelec,
-                               bool* is_smearing, bool* have_fermi,
-                               ELPH_float* fermi_energy, ELPH_float* degauss,
-                               int* smearing_order)
+                               bool* is_fixed, bool* is_smearing,
+                               bool* have_fermi, ELPH_float fermi_energy[2],
+                               ELPH_float* degauss, int* smearing_order)
 {
     *nelec = 0.0;
+    *is_fixed = false;
     *is_smearing = false;
     *have_fermi = false;
-    *fermi_energy = 0.0;
+    fermi_energy[0] = 0.0;
+    fermi_energy[1] = 0.0;
     *degauss = 0.0;
     *smearing_order = 0;
 
@@ -1003,15 +1039,30 @@ void parse_qexml_band_occ_info(const char* xml_file, ELPH_float* nelec,
         *nelec = atof(nelec_xml->txt);
     }
 
-    ezxml_t ef_xml = ezxml_get(bs, "fermi_energy", -1);
-    if (!ef_xml || !ef_xml->txt)
+    ezxml_t ef2_xml = ezxml_get(bs, "two_fermi_energies", -1);
+    if (ef2_xml && ef2_xml->txt)
     {
-        ef_xml = ezxml_get(bs, "highestOccupiedLevel", -1);
+        ELPH_float ef_pair[2] = {0.0, 0.0};
+        if (parse_floats_from_string(ef2_xml->txt, ef_pair, 2) == 2)
+        {
+            *have_fermi = true;
+            fermi_energy[0] = ef_pair[0];
+            fermi_energy[1] = ef_pair[1];
+        }
     }
-    if (ef_xml && ef_xml->txt)
+    if (!*have_fermi)
     {
-        *have_fermi = true;
-        *fermi_energy = atof(ef_xml->txt);
+        ezxml_t ef_xml = ezxml_get(bs, "fermi_energy", -1);
+        if (!ef_xml || !ef_xml->txt)
+        {
+            ef_xml = ezxml_get(bs, "highestOccupiedLevel", -1);
+        }
+        if (ef_xml && ef_xml->txt)
+        {
+            *have_fermi = true;
+            fermi_energy[0] = atof(ef_xml->txt);
+            fermi_energy[1] = fermi_energy[0];
+        }
     }
 
     ezxml_t kind_xml = ezxml_get(bs, "occupations_kind", -1);
@@ -1023,6 +1074,10 @@ void parse_qexml_band_occ_info(const char* xml_file, ELPH_float* nelec,
         if (strcmp(kind_buf, "smearing") == 0)
         {
             *is_smearing = true;
+        }
+        else if (strcmp(kind_buf, "fixed") == 0)
+        {
+            *is_fixed = true;
         }
     }
 

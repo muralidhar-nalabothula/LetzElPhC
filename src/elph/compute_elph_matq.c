@@ -24,9 +24,7 @@ void compute_and_write_elphq(struct WFC* wfcs, struct Lattice* lattice,
                              ELPH_cmplx* dVscfq, const int ncid_elph,
                              const int varid_elph, const int ncid_dmat,
                              const int varid_dmat, const bool non_loc,
-                             const bool kminusq, const ELPH_cmplx* dnsbare_cart,
-                             const ELPH_cmplx* dnsscf_mode,
-                             const bool include_hub_scf,
+                             const bool kminusq, const ELPH_cmplx* dns_tot_mode,
                              const struct ELPH_MPI_Comms* Comm)
 {
     /*
@@ -146,8 +144,7 @@ void compute_and_write_elphq(struct WFC* wfcs, struct Lattice* lattice,
             if (pseudo->hubbard->is_hubbard)
             {
                 add_elphHubbard(wfcs, lattice, pseudo, ikq, ik, kqsym, ksym,
-                                eigVec, dnsbare_cart, dnsscf_mode,
-                                include_hub_scf, elph_kq_mn, Comm);
+                                eigVec, dns_tot_mode, elph_kq_mn, Comm);
             }
         }
         startp[0] = qpos;

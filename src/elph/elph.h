@@ -14,9 +14,7 @@ void compute_and_write_elphq(struct WFC* wfcs, struct Lattice* lattice,
                              ELPH_cmplx* dVscfq, const int ncid_elph,
                              const int varid_elph, const int ncid_dmat,
                              const int varid_dmat, const bool non_loc,
-                             const bool kminusq, const ELPH_cmplx* dnsbare_cart,
-                             const ELPH_cmplx* dnsscf_mode,
-                             const bool include_hub_scf,
+                             const bool kminusq, const ELPH_cmplx* dns_tot_mode,
                              const struct ELPH_MPI_Comms* Comm);
 
 void compute_and_write_dmats(const char* file_name, const struct WFC* wfcs,

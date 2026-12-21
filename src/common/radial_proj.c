@@ -89,13 +89,9 @@ ELPH_float sph_bes_l(const int l, const ELPH_float x)
     }
 
     const ELPH_float ax = fabs(x);
-    if (ax < ELPH_EPS6)
+    if (ax == 0.0)
     {
-        if (l == 0)
-        {
-            return 1.0 - (ax * ax) / 6.0;
-        }
-        return 0.0;
+        return (l == 0) ? 1.0 : 0.0;
     }
 
     ELPH_float res = 0.0;
@@ -105,7 +101,7 @@ ELPH_float sph_bes_l(const int l, const ELPH_float x)
         if (ax < 0.05)
         {
             const ELPH_float x2 = ax * ax;
-            res = 1.0 - x2 / 6.0 + (x2 * x2) / 120.0;
+            res = 1.0 - x2 / 6.0 + (x2 * x2) / 120.0 - (x2 * x2 * x2) / 5040.0;
         }
         else
         {
@@ -117,7 +113,8 @@ ELPH_float sph_bes_l(const int l, const ELPH_float x)
         if (ax < 0.05)
         {
             const ELPH_float x2 = ax * ax;
-            res = (ax / 3.0) * (1.0 - x2 / 10.0 + (x2 * x2) / 280.0);
+            res = (ax / 3.0) * (1.0 - x2 / 10.0 + (x2 * x2) / 280.0 -
+                                (x2 * x2 * x2) / 15120.0);
         }
         else
         {
@@ -211,9 +208,8 @@ ELPH_float Ylm_qe(const int l, const int im_qe, const ELPH_float* vec)
     }
 
     // QE orders each l-block as m = 0, +1, -1, +2, -2, ..., +l, -l.
-    // LetzElPhC's Ylm(l, m, vec) applies Condon-Shortley (-1)^|m| to BOTH
-    // cos and sin components, whereas QE omits it, so multiply both signs
-    // of m by (-1)^|m|.
+    // LetzElPhC's Ylm(l, m, vec) omits Condon-Shortley (-1)^|m|, whereas QE's
+    // ylmr2 includes it, so multiply both signs of m by (-1)^|m|.
     ELPH_float vec_tmp[3] = {vec[0], vec[1], vec[2]};
     if (im_qe == 0)
     {
@@ -269,7 +265,6 @@ static bool should_tabulate_channel(enum Radial_proj_kind kind,
 }
 
 static ND_int prepare_channel_radial(enum Radial_proj_kind kind,
-                                     const struct Lattice* lattice,
                                      const struct local_pseudo* lp,
                                      ND_int ichan, ELPH_float* aux_r,
                                      ELPH_float* chi_work,
@@ -278,7 +273,6 @@ static ND_int prepare_channel_radial(enum Radial_proj_kind kind,
     const struct Radial_proj_set* set = lp->radial_proj + kind;
     const ND_int ngrid = lp->ngrid;
     const ND_int chan_ngrid = MIN(set->ngrid[ichan], ngrid);
-    const int l = set->l[ichan];
 
     if (kind == RADIAL_PROJ_KB)
     {
@@ -316,60 +310,6 @@ static ND_int prepare_channel_radial(enum Radial_proj_kind kind,
     for (ND_int ir = 0; ir < chan_ngrid; ++ir)
     {
         chi_work[ir] = chi_src[ir] * norm_inv;
-    }
-
-    // For collinear/scalar DFT using a relativistic UPF, average spin-orbit
-    // partner radial orbitals (j = l +/- 1/2) with degeneracy weights.
-    if (lp->has_so && lattice->nspinor == 1 && l > 0)
-    {
-        const char* lbl1 = set->label + ichan * 16;
-        const ELPH_float j1 = set->j[ichan];
-        if (j1 > 0.0)
-        {
-            for (ND_int iw2 = 0; iw2 < set->nchan; ++iw2)
-            {
-                if (iw2 == ichan || set->l[iw2] != l)
-                {
-                    continue;
-                }
-                const char* lbl2 = set->label + iw2 * 16;
-                const ELPH_float j2 = set->j[iw2];
-                const ND_int wfc2_ngrid = MIN(set->ngrid[iw2], ngrid);
-                if (wfc2_ngrid == chan_ngrid && strcmp(lbl1, lbl2) == 0 &&
-                    fabs(fabs(j1 - j2) - 1.0) < ELPH_EPS)
-                {
-                    const ELPH_float* chi2 = set->radial + iw2 * ngrid;
-                    ELPH_float norm2_inv = 1.0;
-                    if (set->weight[iw2] >= 0.0 && wfc2_ngrid >= 3)
-                    {
-                        for (ND_int ir = 0; ir < wfc2_ngrid; ++ir)
-                        {
-                            aux_r[ir] = chi2[ir] * chi2[ir];
-                        }
-                        const ELPH_float s2 =
-                            simpson(aux_r, lp->rab_grid, wfc2_ngrid);
-                        if (s2 > ELPH_EPS6 * ELPH_EPS6)
-                        {
-                            const ELPH_float n2 = sqrt(s2);
-                            if (n2 > ELPH_EPS6 && fabs(n2 - 1.0) > ELPH_EPS6)
-                            {
-                                norm2_inv = 1.0 / n2;
-                            }
-                        }
-                    }
-                    const ELPH_float w1 = (j1 > j2) ? (l + 1.0) : l;
-                    const ELPH_float w2 = (j1 > j2) ? l : (l + 1.0);
-                    const ELPH_float denom = 2.0 * l + 1.0;
-                    for (ND_int ir = 0; ir < chan_ngrid; ++ir)
-                    {
-                        chi_work[ir] =
-                            (w1 * chi_work[ir] + w2 * chi2[ir] * norm2_inv) /
-                            denom;
-                    }
-                    break;
-                }
-            }
-        }
     }
 
     ND_int msh = chan_ngrid;
@@ -536,8 +476,8 @@ void create_radial_proj_table(const char* key, const struct WFC* wfcs,
             }
 
             ELPH_float channel_scale = 1.0;
-            const ND_int msh = prepare_channel_radial(
-                kind, lattice, lp, ic, aux_r, chi_work, &channel_scale);
+            const ND_int msh = prepare_channel_radial(kind, lp, ic, aux_r,
+                                                      chi_work, &channel_scale);
             const int l = set->l[ic];
             const ND_int offset = (it * nchan_max + ic) * npts;
             ELPH_float* fk_chan = tab->fk + offset;
@@ -617,24 +557,36 @@ ELPH_float eval_radial_proj(const struct Radial_proj_table* table,
                               table->dfk + offset);
 }
 
-void compute_radial_proj_pw(const char* key, const struct Pseudo* pseudo,
-                            const ELPH_float* kplusG_cart, const ND_int npw,
-                            const ELPH_float* atom_pos, const ND_int itype,
-                            const ND_int ichan, const bool include_il_phase,
-                            const bool qe_ylm_order, const bool conj_proj,
-                            const bool with_deriv, ELPH_cmplx* proj_G)
+static void compute_radial_proj_pw_internal(
+    const enum Radial_proj_kind kind, const struct Pseudo* pseudo,
+    const ELPH_float* kplusG_cart, const ND_int npw, const ELPH_float* atom_pos,
+    const ND_int itype, const ND_int ichan1, const ELPH_float w1,
+    const ND_int ichan2, const ELPH_float w2, const bool include_il_phase,
+    const bool qe_ylm_order, const bool conj_proj, const bool with_deriv,
+    ELPH_cmplx* proj_G)
 {
-    const enum Radial_proj_kind kind = parse_radial_proj_key(key);
     const struct Radial_proj_table* table = pseudo->proj_tables + kind;
     const struct Radial_proj_set* set =
         pseudo->loc_pseudo[itype].radial_proj + kind;
 
-    if (ichan < 0 || ichan >= set->nchan)
+    if (ichan1 < 0 || ichan1 >= set->nchan)
     {
         error_msg("Projector channel index out of bounds");
     }
 
-    const int l = set->l[ichan];
+    const int l = set->l[ichan1];
+    if (ichan2 >= 0)
+    {
+        if (ichan2 >= set->nchan || set->l[ichan2] != l)
+        {
+            error_msg("SO partner projector channel invalid or mismatched l");
+        }
+    }
+    if (npw <= 0)
+    {
+        return;
+    }
+
     const ND_int nlm = 2 * l + 1;
     const ND_int ncomp = with_deriv ? 4 : 1;
 
@@ -643,13 +595,14 @@ void compute_radial_proj_pw(const char* key, const struct Pseudo* pseudo,
         memset(proj_G, 0, sizeof(ELPH_cmplx) * nlm * ncomp * npw);
         return;
     }
-    if (!table->tabulated[itype * table->nchan_max + ichan])
+    if (!table->tabulated[itype * table->nchan_max + ichan1] ||
+        (ichan2 >= 0 && !table->tabulated[itype * table->nchan_max + ichan2]))
     {
         error_msg(
             "Requested projector channel was not tabulated in proj_tables");
     }
 
-    const ELPH_cmplx pref = include_il_phase ? phase_i_pow(l) : 1.0;
+    const ELPH_cmplx pref = include_il_phase ? conj(phase_i_pow(l)) : 1.0;
     const ELPH_cmplx deriv_sign =
         conj_proj ? (I * 2.0 * ELPH_PI) : (-I * 2.0 * ELPH_PI);
 
@@ -663,7 +616,11 @@ void compute_radial_proj_pw(const char* key, const struct Pseudo* pseudo,
 
         const ELPH_float q_bohr =
             2.0 * ELPH_PI * sqrt(gx * gx + gy * gy + gz * gz);
-        const ELPH_float fk_val = eval_radial_proj(table, itype, ichan, q_bohr);
+        ELPH_float fk_val = w1 * eval_radial_proj(table, itype, ichan1, q_bohr);
+        if (ichan2 >= 0)
+        {
+            fk_val += w2 * eval_radial_proj(table, itype, ichan2, q_bohr);
+        }
 
         const ELPH_float gdot_tau =
             gx * atom_pos[0] + gy * atom_pos[1] + gz * atom_pos[2];
@@ -692,6 +649,19 @@ void compute_radial_proj_pw(const char* key, const struct Pseudo* pseudo,
     }
 }
 
+void compute_radial_proj_pw(const char* key, const struct Pseudo* pseudo,
+                            const ELPH_float* kplusG_cart, const ND_int npw,
+                            const ELPH_float* atom_pos, const ND_int itype,
+                            const ND_int ichan, const bool include_il_phase,
+                            const bool qe_ylm_order, const bool conj_proj,
+                            const bool with_deriv, ELPH_cmplx* proj_G)
+{
+    const enum Radial_proj_kind kind = parse_radial_proj_key(key);
+    compute_radial_proj_pw_internal(
+        kind, pseudo, kplusG_cart, npw, atom_pos, itype, ichan, 1.0, -1, 0.0,
+        include_il_phase, qe_ylm_order, conj_proj, with_deriv, proj_G);
+}
+
 void compute_hubbard_atomic_proj_pw(const struct Pseudo* pseudo,
                                     const ELPH_float* kplusG_cart, ND_int npw,
                                     const ELPH_float* atom_pos, ND_int itype,
@@ -702,32 +672,22 @@ void compute_hubbard_atomic_proj_pw(const struct Pseudo* pseudo,
     const int idx1 = hub->upf_proj_idx[itype];
     const int idx2 = hub->upf_proj_idx2 ? hub->upf_proj_idx2[itype] : -1;
 
-    compute_radial_proj_pw("atomic", pseudo, kplusG_cart, npw, atom_pos, itype,
-                           idx1, true, true, conj_proj, with_deriv, proj_G);
-    if (idx2 < 0)
+    if (idx2 >= 0)
     {
+        // Fully relativistic UPFs with has_so split l > 0 shells into
+        // j = l + 1/2 (idx1) and j = l - 1/2 (idx2); QE's DFT+U atomic
+        // projectors average both with degeneracy weights (l+1)/(2l+1) and
+        // l/(2l+1).
+        const int l = hub->l[itype];
+        const ELPH_float wp = (l + 1.0) / (2.0 * l + 1.0);
+        const ELPH_float wm = l / (2.0 * l + 1.0);
+        compute_radial_proj_pw_internal(
+            RADIAL_PROJ_ATOMIC, pseudo, kplusG_cart, npw, atom_pos, itype, idx1,
+            wp, idx2, wm, true, true, conj_proj, with_deriv, proj_G);
         return;
     }
 
-    // Fully relativistic UPFs with has_so split l > 0 shells into j = l + 1/2
-    // and j = l - 1/2; QE's DFT+U atomic projectors average both with
-    // degeneracy weights (l + 1) / (2l + 1) and l / (2l + 1).
-    const int l = hub->l[itype];
-    const ND_int ncomp = with_deriv ? 4 : 1;
-    const ND_int ntot = (2 * l + 1) * ncomp * npw;
-
-    ELPH_cmplx* buf_jm = malloc(sizeof(ELPH_cmplx) * ntot);
-    CHECK_ALLOC(buf_jm);
-
-    compute_radial_proj_pw("atomic", pseudo, kplusG_cart, npw, atom_pos, itype,
-                           idx2, true, true, conj_proj, with_deriv, buf_jm);
-
-    const ELPH_float wp = (l + 1.0) / (2.0 * l + 1.0);
-    const ELPH_float wm = l / (2.0 * l + 1.0);
-    for (ND_int i = 0; i < ntot; ++i)
-    {
-        proj_G[i] = wp * proj_G[i] + wm * buf_jm[i];
-    }
-
-    free(buf_jm);
+    compute_radial_proj_pw_internal(RADIAL_PROJ_ATOMIC, pseudo, kplusG_cart,
+                                    npw, atom_pos, itype, idx1, 1.0, -1, 0.0,
+                                    true, true, conj_proj, with_deriv, proj_G);
 }

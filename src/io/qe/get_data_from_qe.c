@@ -396,7 +396,11 @@ void get_data_from_qe(struct Lattice* lattice, struct Phonon* phonon,
             cwk_path_join(ph_save_dir, pseudo_pots[itype], tmp_buffer,
                           temp_str_len);
 
-            parse_upf(tmp_buffer, "all", pseudo->loc_pseudo + itype);
+            const char* upf_key = (pseudo->hubbard->is_hubbard &&
+                                   pseudo->hubbard->species_has_hubbard[itype])
+                                      ? "atomic"
+                                      : "local";
+            parse_upf(tmp_buffer, upf_key, pseudo->loc_pseudo + itype);
             free(pseudo_pots[itype]);
         }
         free(pseudo_pots);
@@ -426,18 +430,31 @@ void get_data_from_qe(struct Lattice* lattice, struct Phonon* phonon,
                         atomic_proj->l[iw] == target_l &&
                         strcmp(atomic_proj->label + iw * 16, target_lbl) == 0)
                     {
-                        idx_single = iw;
+                        if (idx_single < 0)
+                        {
+                            idx_single = iw;
+                        }
                         if (pseudo->loc_pseudo[itype].has_so && target_l > 0)
                         {
                             const ELPH_float jval = atomic_proj->j[iw];
-                            if (fabs(jval - (target_l + 0.5)) < ELPH_EPS6)
+                            if (idx_jp < 0 &&
+                                fabs(jval - (target_l + 0.5)) < ELPH_EPS6)
                             {
                                 idx_jp = iw;
                             }
-                            else if (fabs(jval - (target_l - 0.5)) < ELPH_EPS6)
+                            else if (idx_jm < 0 &&
+                                     fabs(jval - (target_l - 0.5)) < ELPH_EPS6)
                             {
                                 idx_jm = iw;
                             }
+                            if (idx_jp >= 0 && idx_jm >= 0)
+                            {
+                                break;
+                            }
+                        }
+                        else
+                        {
+                            break;
                         }
                     }
                 }

@@ -54,9 +54,9 @@ void parse_qexml_hubbard(const char* xml_file, ND_int ntype,
                          struct Hubbard* hubbard, char* hub_labels);
 
 void parse_qexml_band_occ_info(const char* xml_file, ELPH_float* nelec,
-                               bool* is_smearing, bool* have_fermi,
-                               ELPH_float* fermi_energy, ELPH_float* degauss,
-                               int* smearing_order);
+                               bool* is_fixed, bool* is_smearing,
+                               bool* have_fermi, ELPH_float fermi_energy[2],
+                               ELPH_float* degauss, int* smearing_order);
 
 void read_occup_txt_qe(const char* occup_file, const struct Lattice* lattice,
                        struct Hubbard* hubbard);
@@ -71,8 +71,9 @@ void read_dnsscf_qe(const char* dnsscf_file, const struct Lattice* lattice,
 void get_hubbard_dns_qe(const char* ph_save_dir, ND_int iq_BZ,
                         const struct WFC* wfcs, struct Lattice* lattice,
                         const struct Pseudo* pseudo, const ELPH_cmplx* eigVec,
-                        bool read_scf, ELPH_cmplx* dnsbare_cart,
-                        ELPH_cmplx* dnsscf_mode,
+                        bool read_scf, const ELPH_cmplx* dnsbare_cache,
+                        ELPH_cmplx* dnsbare_cart, ELPH_cmplx* dnsscf_mode,
+                        bool* dnsbare_from_file,
                         const struct ELPH_MPI_Comms* Comm);
 
 // write functions

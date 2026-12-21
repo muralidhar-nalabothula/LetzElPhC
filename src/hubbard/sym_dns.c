@@ -280,7 +280,7 @@ static void apply_dns_sym_op(
                                 {
                                     val = conj(val);
                                 }
-                                acc += r_spatial[beta * 3 + alpha] * val;
+                                acc += r_spatial[alpha * 3 + beta] * val;
                             }
                             tmp_mat[(is * nlm + m0) * nlm + m00] = acc;
                         }
@@ -293,7 +293,7 @@ static void apply_dns_sym_op(
                             ELPH_cmplx rot_val = 0.0;
                             for (int m0 = 0; m0 < nlm; ++m0)
                             {
-                                const ELPH_float dm0 = dl[m1 * nlm + m0];
+                                const ELPH_float dm0 = dl[m0 * nlm + m1];
                                 if (dm0 == 0.0)
                                 {
                                     continue;
@@ -301,7 +301,7 @@ static void apply_dns_sym_op(
                                 for (int m00 = 0; m00 < nlm; ++m00)
                                 {
                                     rot_val +=
-                                        dm0 * dl[m2 * nlm + m00] *
+                                        dm0 * dl[m00 * nlm + m2] *
                                         tmp_mat[(is * nlm + m0) * nlm + m00];
                                 }
                             }
@@ -352,8 +352,8 @@ static void apply_dns_sym_op(
                                                             nlm +
                                                         m2];
                                             rot_val +=
-                                                conj(su2_eff[s1 * 2 + s3]) *
-                                                src_blk * su2_eff[s2 * 2 + s4];
+                                                su2_eff[s3 * 2 + s1] * src_blk *
+                                                conj(su2_eff[s4 * 2 + s2]);
                                         }
                                     }
                                     dst_ptr[m1 * ldim + m2] += rot_val * phase;
@@ -377,19 +377,6 @@ static void get_spatial_sym_part(const struct symmetry* sym,
     for (int i = 0; i < 3; ++i)
     {
         tau_spatial[i] = sym->time_rev ? -sym->tau[i] : sym->tau[i];
-    }
-}
-
-static void get_effective_su2_dns(const struct symmetry* sym,
-                                  const ND_int nspinor, ELPH_cmplx* su2_eff)
-{
-    SU2mat(sym->Rmat, nspinor, false, sym->time_rev, su2_eff);
-    if (nspinor == 2 && sym->time_rev)
-    {
-        for (int i = 0; i < 4; ++i)
-        {
-            su2_eff[i] = conj(su2_eff[i]);
-        }
     }
 }
 
@@ -455,6 +442,91 @@ void symmetrize_dnsbare_qe(const ELPH_float* qpt_crys,
         error_msg("Empty small group of q in symmetrize_dnsbare_qe");
     }
 
+    const ND_int nspin_ldim2 = nspin_hub * ldim * ldim;
+    const ND_int atom_stride = natom * nspin_ldim2;
+    const ND_int dns_len = nmodes * atom_stride;
+
+    // Step 1: Symmetrize bare response matrix (safe in-place when nsymq == 1):
+    // collinear: orbital symmetry m1 <-> m2;
+    // non-collinear: spin-orbital Hermiticity (s1, m1) <-> (s2, m2).
+    ELPH_cmplx* dnr = NULL;
+    ELPH_cmplx* herm_dst = dnsbare_cart;
+    if (nsymq > 1)
+    {
+        dnr = calloc(dns_len, sizeof(ELPH_cmplx));
+        CHECK_ALLOC(dnr);
+        herm_dst = dnr;
+    }
+
+    for (ND_int imode = 0; imode < nmodes; ++imode)
+    {
+        for (ND_int nah = 0; nah < natom; ++nah)
+        {
+            const int itype = atom_type[nah];
+            if (!hub->species_has_hubbard[itype])
+            {
+                continue;
+            }
+            const int nlm = 2 * hub->l[itype] + 1;
+            const ND_int base = imode * atom_stride + nah * nspin_ldim2;
+            if (nspinor == 1)
+            {
+                for (ND_int is = 0; is < nspin_hub; ++is)
+                {
+                    const ELPH_cmplx* src =
+                        dnsbare_cart + base + is * ldim * ldim;
+                    ELPH_cmplx* dst = herm_dst + base + is * ldim * ldim;
+                    for (int m1 = 0; m1 < nlm; ++m1)
+                    {
+                        for (int m2 = m1; m2 < nlm; ++m2)
+                        {
+                            const ELPH_cmplx avg = 0.5 * (src[m1 * ldim + m2] +
+                                                          src[m2 * ldim + m1]);
+                            dst[m1 * ldim + m2] = avg;
+                            dst[m2 * ldim + m1] = avg;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                for (int s1 = 0; s1 < 2; ++s1)
+                {
+                    for (int m1 = 0; m1 < nlm; ++m1)
+                    {
+                        const int p1 = s1 * nlm + m1;
+                        for (int s2 = 0; s2 < 2; ++s2)
+                        {
+                            for (int m2 = 0; m2 < nlm; ++m2)
+                            {
+                                const int p2 = s2 * nlm + m2;
+                                if (p2 < p1)
+                                {
+                                    continue;
+                                }
+                                const ELPH_cmplx* src12 =
+                                    dnsbare_cart + base +
+                                    (2 * s1 + s2) * ldim * ldim;
+                                const ELPH_cmplx* src21 =
+                                    dnsbare_cart + base +
+                                    (2 * s2 + s1) * ldim * ldim;
+                                ELPH_cmplx* dst12 = herm_dst + base +
+                                                    (2 * s1 + s2) * ldim * ldim;
+                                ELPH_cmplx* dst21 = herm_dst + base +
+                                                    (2 * s2 + s1) * ldim * ldim;
+                                const ELPH_cmplx avg =
+                                    0.5 * (src12[m1 * ldim + m2] +
+                                           conj(src21[m2 * ldim + m1]));
+                                dst12[m1 * ldim + m2] = avg;
+                                dst21[m2 * ldim + m1] = conj(avg);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (nsymq == 1)
     {
         free(gq_syms);
@@ -507,7 +579,7 @@ void symmetrize_dnsbare_qe(const ELPH_float* qpt_crys,
         ELPH_float* r_sp = r_spatial_all + igq * 9;
         ELPH_float tau_sp[3];
         get_spatial_sym_part(sym, r_sp, tau_sp);
-        get_effective_su2_dns(sym, nspinor, su2_all + igq * 4);
+        SU2mat(sym->Rmat, nspinor, false, sym->time_rev, su2_all + igq * 4);
 
         ND_int* irt_op = irt + igq * natom;
         ELPH_float* rtau_op = rtau + igq * natom * 3;
@@ -566,76 +638,12 @@ void symmetrize_dnsbare_qe(const ELPH_float* qpt_crys,
         }
     }
 
-    const ND_int dns_len = nmodes * natom * nspin_hub * ldim * ldim;
-    ELPH_cmplx* dnr = calloc(dns_len, sizeof(ELPH_cmplx));
-    CHECK_ALLOC(dnr);
-    ELPH_cmplx* dns_work = calloc(dns_len, sizeof(ELPH_cmplx));
+    ELPH_cmplx* dns_work = malloc(sizeof(ELPH_cmplx) * dns_len);
     CHECK_ALLOC(dns_work);
     ELPH_cmplx* tmp_mat = malloc(sizeof(ELPH_cmplx) * nspin_hub * ldim * ldim);
     CHECK_ALLOC(tmp_mat);
     ELPH_cmplx* orb_rot = malloc(sizeof(ELPH_cmplx) * nspin_hub * ldim * ldim);
     CHECK_ALLOC(orb_rot);
-
-    const ND_int nspin_ldim2 = nspin_hub * ldim * ldim;
-    const ND_int atom_stride = natom * nspin_ldim2;
-
-    // Step 1: Symmetrize bare response matrix:
-    // collinear: orbital symmetry m1 <-> m2;
-    // non-collinear: spin-orbital Hermiticity (s1, m1) <-> (s2, m2).
-    for (ND_int imode = 0; imode < nmodes; ++imode)
-    {
-        for (ND_int nah = 0; nah < natom; ++nah)
-        {
-            const int itype = atom_type[nah];
-            if (!hub->species_has_hubbard[itype])
-            {
-                continue;
-            }
-            const int nlm = 2 * hub->l[itype] + 1;
-            const ND_int base = imode * atom_stride + nah * nspin_ldim2;
-            if (nspinor == 1)
-            {
-                for (ND_int is = 0; is < nspin_hub; ++is)
-                {
-                    const ELPH_cmplx* src =
-                        dnsbare_cart + base + is * ldim * ldim;
-                    ELPH_cmplx* dst = dnr + base + is * ldim * ldim;
-                    for (int m1 = 0; m1 < nlm; ++m1)
-                    {
-                        for (int m2 = 0; m2 < nlm; ++m2)
-                        {
-                            dst[m1 * ldim + m2] = 0.5 * (src[m1 * ldim + m2] +
-                                                         src[m2 * ldim + m1]);
-                        }
-                    }
-                }
-            }
-            else
-            {
-                for (int s1 = 0; s1 < 2; ++s1)
-                {
-                    for (int s2 = 0; s2 < 2; ++s2)
-                    {
-                        const ELPH_cmplx* src12 =
-                            dnsbare_cart + base + (2 * s1 + s2) * ldim * ldim;
-                        const ELPH_cmplx* src21 =
-                            dnsbare_cart + base + (2 * s2 + s1) * ldim * ldim;
-                        ELPH_cmplx* dst =
-                            dnr + base + (2 * s1 + s2) * ldim * ldim;
-                        for (int m1 = 0; m1 < nlm; ++m1)
-                        {
-                            for (int m2 = 0; m2 < nlm; ++m2)
-                            {
-                                dst[m1 * ldim + m2] =
-                                    0.5 * (src12[m1 * ldim + m2] +
-                                           conj(src21[m2 * ldim + m1]));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     // Step 2: Average over the magnetic/crystal small group G_q (both
     // spatial and time-reversal operations).

@@ -1,5 +1,6 @@
 /* This function reads all the lattice, pseudo and wfcs data from SAVE DIR */
 
+#include <limits.h>
 #include <math.h>
 #include <mpi.h>
 #include <netcdf.h>
@@ -106,13 +107,15 @@ static void init_hubbard_band_occ_root(int dbid, const char* xml_path,
     }
 
     ELPH_float nelec_xml = 0.0;
-    ELPH_float fermi_ha = 0.0;
+    ELPH_float fermi_ha[2] = {0.0, 0.0};
     ELPH_float degauss_ha = 0.0;
+    bool is_fixed = false;
     bool is_smearing = false;
     bool have_fermi = false;
     int smearing_order = 0;
-    parse_qexml_band_occ_info(xml_path, &nelec_xml, &is_smearing, &have_fermi,
-                              &fermi_ha, &degauss_ha, &smearing_order);
+    parse_qexml_band_occ_info(xml_path, &nelec_xml, &is_fixed, &is_smearing,
+                              &have_fermi, fermi_ha, &degauss_ha,
+                              &smearing_order);
 
     const ELPH_float nelec = (nelec_xml > ELPH_EPS) ? nelec_xml : nelec_db1;
     const ND_int nspin = lattice->nspin;
@@ -132,7 +135,7 @@ static void init_hubbard_band_occ_root(int dbid, const char* xml_path,
     CHECK_ALLOC(occ);
     bool ok = false;
 
-    if (!is_smearing)
+    if (is_fixed)
     {
         if (nspin == 1)
         {
@@ -161,12 +164,12 @@ static void init_hubbard_band_occ_root(int dbid, const char* xml_path,
                     const ELPH_float* ev = eigvals + (is * nibz + ik) * nb_tot;
                     for (ND_int ib = 0; ib < nbnds; ++ib)
                     {
-                        if (ev[ib] <= fermi_ha + ELPH_EPS)
+                        if (ev[ib] <= fermi_ha[is] + ELPH_EPS)
                         {
                             occ[(is * nibz + ik) * nbnds + ib] = 1.0;
                         }
                     }
-                    if (nbnds < nb_tot && ev[nbnds] <= fermi_ha + ELPH_EPS)
+                    if (nbnds < nb_tot && ev[nbnds] <= fermi_ha[is] + ELPH_EPS)
                     {
                         ok = false;
                     }
@@ -174,7 +177,7 @@ static void init_hubbard_band_occ_root(int dbid, const char* xml_path,
             }
         }
     }
-    else if (have_fermi && degauss_ha > ELPH_EPS6)
+    else if (is_smearing && have_fermi && degauss_ha > ELPH_EPS6)
     {
         ok = true;
         for (ND_int is = 0; is < nspin && ok; ++is)
@@ -185,12 +188,19 @@ static void init_hubbard_band_occ_root(int dbid, const char* xml_path,
                 for (ND_int ib = 0; ib < nbnds; ++ib)
                 {
                     occ[(is * nibz + ik) * nbnds + ib] = wgauss_qe(
-                        (fermi_ha - ev[ib]) / degauss_ha, smearing_order);
+                        (fermi_ha[is] - ev[ib]) / degauss_ha, smearing_order);
                 }
-                if (nbnds < nb_tot &&
-                    occ[(is * nibz + ik) * nbnds + (nbnds - 1)] > ELPH_EPS)
+                if (nbnds < nb_tot)
                 {
-                    ok = false;
+                    const ELPH_float occ_last =
+                        occ[(is * nibz + ik) * nbnds + (nbnds - 1)];
+                    const ELPH_float occ_next =
+                        wgauss_qe((fermi_ha[is] - ev[nbnds]) / degauss_ha,
+                                  smearing_order);
+                    if (fabs(occ_last) > ELPH_EPS || fabs(occ_next) > ELPH_EPS)
+                    {
+                        ok = false;
+                    }
                 }
             }
         }
@@ -812,6 +822,7 @@ void read_and_alloc_save_data(char* SAVEdir, const struct ELPH_MPI_Comms* Comm,
 
         const ND_int ns_size = lattice->natom * pseudo->hubbard->nspin_hub *
                                pseudo->hubbard->ldim * pseudo->hubbard->ldim;
+        CHECK_OVERFLOW_ERROR(ns_size, INT_MAX);
         if (Comm->commW_rank == 0)
         {
             cwk_path_join(ph_save_dir, "occup.txt", temp_str, temp_str_len);
@@ -834,6 +845,7 @@ void read_and_alloc_save_data(char* SAVEdir, const struct ELPH_MPI_Comms* Comm,
         {
             const ND_int occ_size =
                 lattice->nspin * lattice->nkpts_iBZ * lattice->nbnds;
+            CHECK_OVERFLOW_ERROR(occ_size, INT_MAX);
             if (Comm->commW_rank != 0)
             {
                 pseudo->hubbard->band_occ =

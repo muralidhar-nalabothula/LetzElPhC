@@ -129,6 +129,11 @@ void free_Radial_proj_table_type(struct Radial_proj_table* proj_tab)
     free(proj_tab->dfk);
     free(proj_tab->tabulated);
 
+    proj_tab->qmax = 0.0;
+    proj_tab->dq = 0.0;
+    proj_tab->npts_co = 0;
+    proj_tab->ntype = 0;
+    proj_tab->nchan_max = 0;
     proj_tab->q_co = NULL;
     proj_tab->fk = NULL;
     proj_tab->dfk = NULL;
@@ -154,6 +159,11 @@ void free_Hubbard_type(struct Hubbard* hubbard)
     free(hubbard->ns);
     free(hubbard->band_occ);
 
+    hubbard->is_hubbard = false;
+    hubbard->noinv = false;
+    hubbard->lda_plus_u_kind = 0;
+    hubbard->proj_type[0] = '\0';
+    hubbard->ntype = 0;
     hubbard->species_has_hubbard = NULL;
     hubbard->U = NULL;
     hubbard->J0 = NULL;
@@ -162,6 +172,8 @@ void free_Hubbard_type(struct Hubbard* hubbard)
     hubbard->l = NULL;
     hubbard->upf_proj_idx = NULL;
     hubbard->upf_proj_idx2 = NULL;
+    hubbard->lmax = -1;
+    hubbard->ldim = 0;
     hubbard->nspin_hub = 0;
     hubbard->ns = NULL;
     hubbard->has_occ = false;
