@@ -19,10 +19,10 @@ Perform a self-consistent field (SCF) calculation with `pw.x` to find the ground
 
 
 ### 1.2 DFPT Calculation (Phonons)
-Run `ph.x` to obtain dynamical matrices and deformation potential due to phonons ($\delta V_{SCF}$) on a uniform q-point grid.
+Run `ph.x` to obtain dynamical matrices and change in Kohn-Sham potential due to phonons ($dV^{\nu}_{\mathbf{q}}(\mathbf{r})$ ) on a uniform q-point grid.
 
 !!! warning "Warning"
-    Ensure `fildvscf` is set to save the potential changes required by LetzElPhC.
+    Ensure `fildvscf` is set to save the potential changes in Hartree and exchange-correlation potentials required by LetzElPhC.
 
     The phonon q-grid must be commensurate with the k-grid used in the next step.
 
@@ -198,12 +198,11 @@ ls SAVE/ndb.elph*
 
 ---
 
-<!--
 ## 3. Interpolation Calculation
 
 Computing phonons (dynamical matrices and deformation potentials) is often computationally demanding; therefore, it is necessary to rely on interpolation methods. This is commonly done for dynamical matrices and has become the default approach for obtaining phonon dispersions.
 
-In this section, we discuss how to use the LetzElPhC code to generate dynamical matrices and deformation potentials by performing phonon calculations on a coarse grid and subsequently obtaining results on a much finer grid through Fourier interpolation.
+In this section, we discuss how to use the LetzElPhC code to generate dynamical matrices and $dV^{\nu}_{\mathbf{q}}(\mathbf{r})$ by performing phonon calculations on a coarse grid and subsequently obtaining results on a much finer grid through Fourier interpolation.
 
 The procedure is as follows
 
@@ -260,4 +259,3 @@ eta_ph = 1.0
 # qlist_file = ""
 # Optional: File containing a specific list of q-points to interpolate
 ```
--->
