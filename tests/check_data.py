@@ -1,6 +1,3 @@
-## This file contains functions that check the data produced by LetzElPhC
-
-import glob
 import os
 import re
 import numpy as np
@@ -11,11 +8,11 @@ except ImportError:
     from scipy.spatial import KDTree as cKDTree
 
 
-rtol_elph = 1e-04  # relative tolerance used in allclose for elph
-atol_elph = 1e-06  # absolute tolerance used in allclose for elph
-rtol_interp = 1e-04  # relative tolerance used in allclose for interpolation
-atol_interp = 1e-05  # absolute tolerance used in allclose for interpolation
-atol_dvscf = 1e-05   # absolute tolerance for dvscf (single-precision + float32 .npy refs)
+rtol_elph = 1e-04
+atol_elph = 1e-06
+rtol_interp = 1e-04
+atol_interp = 1e-05
+atol_dvscf = 1e-05
 
 
 def set_tolerence(rtol=1e-05, atol=1e-08, rtol_i=None, atol_i=None):
@@ -55,7 +52,6 @@ def quick_check_numeric_db(nc_db_test, nc_db_ref, var_name, rtol=None, atol=None
 
 
 def make_kpositive(klist, tol=1e-6):
-    # brings all kpoints in [0, 1)
     kpos = klist - np.floor(klist)
     return (kpos + tol) % 1
 
@@ -63,8 +59,8 @@ def make_kpositive(klist, tol=1e-6):
 def find_kpt(kpt_search, tree, tol=1e-5):
     kpt_search = make_kpositive(kpt_search)
     dist, idx = tree.query(kpt_search)
-    if len(dist[dist > tol]) != 0:
-        idx = -1
+    if np.any(dist > tol):
+        raise ValueError(f"k-point match not found within tol={tol} (max dist={np.max(dist):.3e})")
     return idx
 
 
@@ -75,7 +71,6 @@ def build_ktree(kpts):
 
 def convert_yambo_to_std(eph_mat, kpts, qpts):
     ktree = build_ktree(kpts)
-    # nq, nk, nmodes, nspin, initial_band, final_band_PH_abs
     nq, nk, nmodes = eph_mat.shape[:3]
     for iq in range(nq):
         idx_q = find_kpt(qpts[iq][None, :] + kpts, ktree)
@@ -85,7 +80,6 @@ def convert_yambo_to_std(eph_mat, kpts, qpts):
 
 
 def get_nc_strings(char_in):
-    # Converts netcdf array of chars to python string.
     if isinstance(char_in, np.ndarray):
         if char_in.dtype.kind == 'S':
             return b''.join(char_in).decode('utf-8').strip('\x00 ').strip()
@@ -111,8 +105,6 @@ def quick_check_char_db(nc_db_test, nc_db_ref, var_name, log_fn=None):
 
 
 def check_pol_vecs(nc_db_test, nc_db_ref, rtol=None, atol=None, log_fn=None):
-    # We cannot directly compare the polarization vectors as they contain
-    # arbitrary phases; instead, construct the dynamical matrix and compare.
     if rtol is None:
         rtol = rtol_elph
     if atol is None:
@@ -148,8 +140,6 @@ def check_pol_vecs(nc_db_test, nc_db_ref, rtol=None, atol=None, log_fn=None):
 
 
 def check_elph_me(nc_db_test, nc_db_ref, log_fn=None):
-    # Multiply by the overlap matrix between the two phonon eigenvector bases
-    # to eliminate arbitrary phase/gauge rotations.
     try:
         test_qpts = nc_db_test['qpoints'][...].data
         ref_qpts = nc_db_ref['qpoints'][...].data
@@ -173,17 +163,20 @@ def check_elph_me(nc_db_test, nc_db_ref, log_fn=None):
     test_polvec = test_polvec[..., 0] + 1j * test_polvec[..., 1]
     ref_polvec = ref_polvec[..., 0] + 1j * ref_polvec[..., 1]
     if test_polvec.shape != ref_polvec.shape or test_data.shape != ref_data.shape:
-        _log_fail(log_fn, f"  [FAIL] Shape mismatch in elph_mat or POLARIZATION_VECTORS")
+        _log_fail(log_fn, "  [FAIL] Shape mismatch in elph_mat or POLARIZATION_VECTORS")
         return False
     nq, nmodes, _, _ = ref_polvec.shape
 
     if ref_elph_convention != test_elph_convention:
-        if ref_elph_convention != 'standard':
-            convert_yambo_to_std(ref_data, ref_kpts, ref_qpts)
-        if test_elph_convention != 'standard':
-            convert_yambo_to_std(test_data, test_kpts, test_qpts)
+        try:
+            if ref_elph_convention != 'standard':
+                convert_yambo_to_std(ref_data, ref_kpts, ref_qpts)
+            if test_elph_convention != 'standard':
+                convert_yambo_to_std(test_data, test_kpts, test_qpts)
+        except ValueError as exc:
+            _log_fail(log_fn, f"  [FAIL] Convention conversion failed: {exc}")
+            return False
 
-    # basic gauge invariance check
     test_data2 = np.sum(np.abs(test_data)**2, axis=(2, 3, 4, 5))
     ref_data2 = np.sum(np.abs(ref_data)**2, axis=(2, 3, 4, 5))
 
@@ -198,8 +191,12 @@ def check_elph_me(nc_db_test, nc_db_ref, log_fn=None):
     ref_data_sum = np.sum(ref_data)
     test_data_sum = np.sum(test_data)
 
-    test_pass1 = np.allclose(np.sum(test_data, axis=(3, 4, 5)), np.sum(ref_data, axis=(3, 4, 5)),
-                             rtol=rtol_elph, atol=atol_elph)
+    test_pass1 = np.allclose(
+        np.sum(test_data, axis=(3, 4, 5)),
+        np.sum(ref_data, axis=(3, 4, 5)),
+        rtol=rtol_elph,
+        atol=atol_elph,
+    )
     if abs(ref_data_sum) > atol_elph:
         test_pass2 = test_pass1 and (abs(test_data_sum - ref_data_sum) / abs(ref_data_sum) < rtol_elph)
     else:
@@ -228,11 +225,11 @@ def check_elph_files(test_file, ref_file, log_fn=None):
             'epsilon', 'Born_charges', 'Quadrupole_tensor',
         ]
         for var in numeric_vars:
-            test_pass = test_pass and quick_check_numeric_db(elph_db_test, elph_db_ref, var, log_fn=log_fn)
+            test_pass = quick_check_numeric_db(elph_db_test, elph_db_ref, var, log_fn=log_fn) and test_pass
 
-        test_pass = test_pass and quick_check_char_db(elph_db_test, elph_db_ref, 'kernel', log_fn=log_fn)
-        test_pass = test_pass and check_pol_vecs(elph_db_test, elph_db_ref, log_fn=log_fn)
-        test_pass = test_pass and check_elph_me(elph_db_test, elph_db_ref, log_fn=log_fn)
+        test_pass = quick_check_char_db(elph_db_test, elph_db_ref, 'kernel', log_fn=log_fn) and test_pass
+        test_pass = check_pol_vecs(elph_db_test, elph_db_ref, log_fn=log_fn) and test_pass
+        test_pass = check_elph_me(elph_db_test, elph_db_ref, log_fn=log_fn) and test_pass
     finally:
         elph_db_test.close()
         elph_db_ref.close()
@@ -262,25 +259,15 @@ def check_dmat_files(test_file, ref_file, tol=5e-4, log_fn=None):
     return True
 
 
-# ---------------------------------------------------------------------------
-# Interpolation checks
-# ---------------------------------------------------------------------------
-
 def _parse_floats(line):
     return list(map(float, re.findall(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", line)))
 
 
 def parse_dyn_qe(filepath):
-    """Parse a LetzElPhC/QE text dynamical matrix file (single q-point).
-
-    Returns (qpt, atomic_masses, dyn_mat) where dyn_mat has shape
-    (3*natom, 3*natom) and includes the 1/sqrt(M_a M_b) factor removed
-    (i.e. raw Cartesian force-constant blocks as stored in the dyn file).
-    """
     with open(filepath, 'r') as fh:
         lines = fh.readlines()
 
-    idx = 2  # skip two comment lines
+    idx = 2
     hdr = _parse_floats(lines[idx])
     if len(hdr) < 3:
         raise ValueError(f"Malformed header in {filepath}")
@@ -290,7 +277,7 @@ def parse_dyn_qe(filepath):
     idx += 1
 
     if ibrav == 0:
-        idx += 4  # skip Basis vectors header + 3 lattice vector lines
+        idx += 4
 
     masses_by_type = np.zeros(ntype, dtype=np.float64)
     for it in range(ntype):
@@ -312,11 +299,11 @@ def parse_dyn_qe(filepath):
     if idx >= len(lines):
         raise ValueError(f"No dynamical matrix block found in {filepath}")
 
-    idx += 2  # skip "Dynamical  Matrix ..." and blank line
+    idx += 2
     qpt = np.array(_parse_floats(lines[idx]), dtype=np.float64)
     if qpt.shape != (3,):
         raise ValueError(f"Malformed q-point line in {filepath}: {lines[idx]!r}")
-    idx += 2  # skip q-point and blank line
+    idx += 2
 
     nmodes = 3 * natom
     dyn_mat = np.zeros((nmodes, nmodes), dtype=np.complex128)
@@ -422,11 +409,6 @@ def check_dvscf_files(test_file, ref_file, rtol=None, atol=None, log_fn=None):
 
 
 def check_ph_save_interp_dirs(test_dir, ref_dir, rtol=None, atol=None, log_fn=None):
-    """Compare an interpolated ph_save directory against a reference directory.
-
-    Checks dyn0, dyn<N>, dvscf<N> (supporting portable npy_dvscf<N>.npy in
-    ref_dir), and patterns.<N>.xml files.
-    """
     if rtol is None:
         rtol = rtol_interp
     if atol is None:
@@ -439,8 +421,8 @@ def check_ph_save_interp_dirs(test_dir, ref_dir, rtol=None, atol=None, log_fn=No
     test_files = set(os.listdir(test_dir))
 
     dyn_re = re.compile(r'^dyn([1-9]\d*)$')
-    dvscf_re = re.compile(r'^dvscf(\d+)$')
-    npy_dvscf_re = re.compile(r'^npy_dvscf(\d+)\.npy$')
+    dvscf_re = re.compile(r'^dvscf(?:_paw)?(\d+)$')
+    npy_dvscf_re = re.compile(r'^npy_(dvscf(?:_paw)?\d+)\.npy$')
     pat_re = re.compile(r'^patterns\.(\d+)\.xml$')
 
     checked = 0
@@ -474,10 +456,9 @@ def check_ph_save_interp_dirs(test_dir, ref_dir, rtol=None, atol=None, log_fn=No
             else:
                 ok = check_dvscf_files(os.path.join(test_dir, name), ref_path, rtol=rtol, atol=atol_dvscf, log_fn=log_fn) and ok
         elif npy_dvscf_re.match(name):
-            idx_str = npy_dvscf_re.match(name).group(1)
-            bin_name = f"dvscf{idx_str}"
+            bin_name = npy_dvscf_re.match(name).group(1)
             if bin_name in ref_dvscf_names:
-                continue  # raw binary already compared
+                continue
             checked += 1
             ref_dvscf_names.add(bin_name)
             if bin_name not in test_files:
@@ -500,7 +481,6 @@ def check_ph_save_interp_dirs(test_dir, ref_dir, rtol=None, atol=None, log_fn=No
         _log_fail(log_fn, f"  [FAIL] Reference directory '{ref_dir}' contains no dyn/dvscf/patterns files")
         return False
 
-    # Check for unexpected extra dyn/dvscf files
     test_dyn_names = {f for f in test_files if dyn_re.match(f)}
     test_dvscf_names = {f for f in test_files if dvscf_re.match(f)}
     if ref_dyn_names and test_dyn_names != ref_dyn_names:
@@ -514,7 +494,6 @@ def check_ph_save_interp_dirs(test_dir, ref_dir, rtol=None, atol=None, log_fn=No
 
 
 def check_dvbare_files(test_file, ref_file, rtol=None, atol=None, log_fn=None):
-    """Compare ndb.dVbare NetCDF outputs (gauge-invariant in phonon eigenvectors)."""
     if rtol is None:
         rtol = rtol_interp
     if atol is None:
@@ -528,9 +507,9 @@ def check_dvbare_files(test_file, ref_file, rtol=None, atol=None, log_fn=None):
 
     try:
         ok = True
-        ok = ok and quick_check_numeric_db(db_test, db_ref, 'qpoints', rtol=rtol, atol=atol, log_fn=log_fn)
-        ok = ok and quick_check_numeric_db(db_test, db_ref, 'FREQ', rtol=rtol, atol=atol, log_fn=log_fn)
-        ok = ok and check_pol_vecs(db_test, db_ref, rtol=rtol, atol=atol, log_fn=log_fn)
+        ok = quick_check_numeric_db(db_test, db_ref, 'qpoints', rtol=rtol, atol=atol, log_fn=log_fn) and ok
+        ok = quick_check_numeric_db(db_test, db_ref, 'FREQ', rtol=rtol, atol=atol, log_fn=log_fn) and ok
+        ok = check_pol_vecs(db_test, db_ref, rtol=rtol, atol=atol, log_fn=log_fn) and ok
 
         test_dv = db_test['dVbare_local'][...].data
         ref_dv = db_ref['dVbare_local'][...].data
@@ -538,7 +517,7 @@ def check_dvbare_files(test_file, ref_file, rtol=None, atol=None, log_fn=None):
         ref_pol = db_ref['POLARIZATION_VECTORS'][...].data
 
         if test_dv.shape != ref_dv.shape or test_pol.shape != ref_pol.shape:
-            _log_fail(log_fn, f"  [FAIL] dVbare_local or POLARIZATION_VECTORS shape mismatch")
+            _log_fail(log_fn, "  [FAIL] dVbare_local or POLARIZATION_VECTORS shape mismatch")
             return False
 
         test_dv = test_dv[..., 0] + 1j * test_dv[..., 1]
@@ -546,14 +525,12 @@ def check_dvbare_files(test_file, ref_file, rtol=None, atol=None, log_fn=None):
         test_pol = test_pol[..., 0] + 1j * test_pol[..., 1]
         ref_pol = ref_pol[..., 0] + 1j * ref_pol[..., 1]
 
-        # Gauge-invariant norm check
         test_norm = np.sum(np.abs(test_dv)**2, axis=(1, 2, 3, 4))
         ref_norm = np.sum(np.abs(ref_dv)**2, axis=(1, 2, 3, 4))
         if not np.allclose(test_norm, ref_norm, rtol=rtol, atol=atol):
-            _log_fail(log_fn, f"  [FAIL] Gauge-invariant |dVbare_local|^2 mismatch")
+            _log_fail(log_fn, "  [FAIL] Gauge-invariant |dVbare_local|^2 mismatch")
             return False
 
-        # Rotate test_dv into reference polarization-vector gauge
         nq, nmodes, _, _ = ref_pol.shape
         inv_test_pol = np.linalg.inv(test_pol.reshape(nq, nmodes, -1))
         overlap_polvec = np.matmul(ref_pol.reshape(nq, nmodes, -1), inv_test_pol)

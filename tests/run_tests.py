@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-from driver import test_driver
-from test_list import tests
 import argparse
 import os
 import subprocess
 import sys
 
+from driver import MODES, SUITE_DIR, test_driver
+from test_list import tests
+
 
 def download_test_data():
-    """Download/update the test dataset into dft_qe/."""
     cwd = os.getcwd()
-    dft_dir = os.path.join(cwd, 'dft_qe')
+    dft_dir = os.path.join(SUITE_DIR, 'dft_qe')
     os.makedirs(dft_dir, exist_ok=True)
     os.chdir(dft_dir)
     try:
@@ -26,13 +26,16 @@ def download_test_data():
         os.chdir(cwd)
 
 
-# Test suite runs from here
 parser = argparse.ArgumentParser(description='LetzElPhC testsuite driver.')
 parser.add_argument('-l', '--lelphc', help='path to lelphc executable. Default is ./lelphc', required=False, metavar='', default='./lelphc')
 parser.add_argument('-m', '--mpirun', help='mpirun command. Default is mpirun', required=False, metavar='', default='mpirun')
 parser.add_argument('-n', '--ncpus', help='number of CPUs to use. Default is 1', required=False, metavar='', default=1, type=int)
-parser.add_argument('--mode', help='Run only tests of this mode (all, elph, interpolation). Default is all',
-                    choices=['all', 'elph', 'interpolation'], default='all')
+parser.add_argument(
+    '--mode',
+    help='Run only tests of this mode. Default is all',
+    choices=['all'] + list(MODES.keys()),
+    default='all',
+)
 parser.add_argument('-d', '--download', help='Download test data.', action='store_true')
 args = vars(parser.parse_args())
 
