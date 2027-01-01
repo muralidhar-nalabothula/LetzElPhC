@@ -9,6 +9,7 @@ from test_list import tests
 
 
 def download_test_data():
+    """Download/update the test dataset into dft_qe/."""
     cwd = os.getcwd()
     dft_dir = os.path.join(SUITE_DIR, 'dft_qe')
     os.makedirs(dft_dir, exist_ok=True)
@@ -26,6 +27,7 @@ def download_test_data():
         os.chdir(cwd)
 
 
+# Test suite runs from here
 parser = argparse.ArgumentParser(description='LetzElPhC testsuite driver.')
 parser.add_argument('-l', '--lelphc', help='path to lelphc executable. Default is ./lelphc', required=False, metavar='', default='./lelphc')
 parser.add_argument('-m', '--mpirun', help='mpirun command. Default is mpirun', required=False, metavar='', default='mpirun')
