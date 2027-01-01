@@ -1,208 +1,243 @@
 # Extracting Dynamical Quadrupoles for Electron–Phonon Interpolation
 
-In polar and piezoelectric materials, atomic displacements generate microscopic electric quadrupoles [(Royo et al., PRX 2019)](https://journals.aps.org/prx/abstract/10.1103/PhysRevX.9.021050).
-In 2D materials, these quadrupoles are also responsible for coupling out-of-plane phonon modes to in-plane
-electric fields [(Royo et al., PRX 2021)](https://journals.aps.org/prx/abstract/10.1103/PhysRevX.11.041027).
-To achieve accurate electron–phonon interpolation in such systems, the long-range analytical
-contribution of these quadrupoles must be subtracted from the change in potentials on the coarse
-grid. This leaves a perfectly smooth, short-range residual that can be safely interpolated onto a
-fine grid.
+When interpolating dynamical matrices and perturbed potentials in **LetzElPhC**, Born effective charges ($Z^*$) capture the leading long-range dipole interaction, and standard `ph.x` calculations already save them in `tensors.xml`. However, in polar, piezoelectric, and 2D materials<sup><a href="#ref-1">1</a>,<a href="#ref-2">2</a></sup>—and even in non-polar diamond-structure semiconductors like bulk silicon—the next term in the multipole expansion (the **dynamical quadrupole tensor**) governs the long-wavelength behavior of $\partial_{\mathbf{q}\nu} V_{\mathrm{scf}}$.
 
-Unlike Born effective charges, which are a byproduct of standard phonon calculations, the quadrupole
-tensors require a dedicated extraction procedure. This tutorial covers how to compute them using
-Quantum ESPRESSO (≥ 7.5) and the [`multipole.py`](https://gitlab.com/QEF/q-e/-/blob/develop/test-suite/ph_multipole/multipole.py) script [(Lin *et al*., PRX Energy 2026](https://doi.org/10.1103/hc53-g1p3), [Macheda *et al*., Phys. Rev. B 2024)](https://doi.org/10.1103/PhysRevB.110.094306).
+In this tutorial, you will generate `quadrupole.fmt` using **Quantum ESPRESSO ($\ge 7.5$)** and the [`multipole.py`](https://gitlab.com/QEF/q-e/-/blob/develop/test-suite/ph_multipole/multipole.py) script<sup><a href="#ref-3">3</a>,<a href="#ref-4">4</a></sup>, ready to drop into `ph_save/` before running [Fourier interpolation](electron_phonon.md#4-fourier-interpolation-lelphc-i).
 
----
+!!! abstract "What you will learn"
+    * When dynamical quadrupoles are required (and when they vanish by symmetry).
+    * How to generate a small cloud of $\mathbf{q}$-points near $\Gamma$ using `multipole.py`.
+    * How to run lightweight `ph.x` multipole perturbations and fit the quadrupole tensor.
+    * How to verify the fit quality before copying `quadrupole.fmt` into `ph_save/`.
 
-## Step 1: Prerequisites
-
-Before starting, ensure the following are in place:
-
-- A converged SCF calculation with its `.save` folder present in the working directory.
-- The SCF input file is named **`scf.in`**.
-- Quantum ESPRESSO version **≥ 7.5** is available.
+!!! note "When are quadrupoles zero by symmetry?"
+    If **every** atom sits on a site with inversion symmetry (for example, rock-salt **AgBr** in $Fm\bar{3}m$), the rank-3 quadrupole tensor vanishes identically ($Q_{\kappa\alpha\beta\gamma} = 0$). Only Born effective charges and $\boldsymbol{\epsilon}^\infty$ in `tensors.xml` contribute to the long-range part, though you can still run `multipole.py` to confirm zero free components.
 
 ---
 
+## Prerequisites
 
-## Step 2: Preparing the `ph.in` Template
+Prepare a clean working directory containing:
 
-`multipole.py`  requires a template `ph.in` file. The template is provided below — save it as `ph.in` in the same directory containing your `.save` folder.
+* **Quantum ESPRESSO $\ge 7.5$** (with `lmultipole` support).
+* Python packages: `numpy`, `scipy`, `spglib` (and `ase<=3.22.1` **only** if your `scf.in` uses `ibrav != 0`).
+* A converged SCF calculation with its `.save` folder and its input file named **`scf.in`** inside the working directory.
+* [`multipole.py`](https://gitlab.com/QEF/q-e/-/raw/develop/test-suite/ph_multipole/multipole.py) downloaded into the working directory (or a scripts folder).
+
+!!! warning "Parser quirks in upstream `multipole.py`"
+    When **ASE is not installed**, `multipole.py`'s built-in `scf.in` reader has strict formatting rules:
+
+    * Only `ibrav` set to `0` is supported (and `--alat` is ignored; `alat` is taken from `scf.in`):
+
+        ```fortran
+        ibrav = 0
+        ```
+
+    * Put **spaces around `=`**:
+
+        ```fortran
+        celldm(1) = 10.26   ! good
+        celldm(1)=10.26     ! fails in built-in reader
+        ```
+    * Use **lowercase** units (`bohr` or `angstrom`) on `CELL_PARAMETERS` and `ATOMIC_POSITIONS`, and place `CELL_PARAMETERS` **before** `ATOMIC_POSITIONS`.
+    * When `ASE` *is* installed, always pass `--alat <val>B` (Bohr) or `--alat <val>A` (Ångström) so $\mathbf{q}$-point units match `scf.in`.
+
+!!! tip "Cost savings"
+    Spin–orbit coupling can usually be disabled when extracting quadrupoles, and each `ph.in.XX` run below computes only a single scalar perturbation—far cheaper than a full $3N_{\mathrm{atom}}$ phonon calculation.
+
+---
+
+## 1. Prepare the `ph.in` Template
+
+In the same directory as `scf.in` and your `.save` folder, save the template below as `ph.in`. Leave `{}` verbatim—`multipole.py` automatically replaces it with zero-padded indices (`01`, `02`, ...) when generating each input file.
+
 ```fortran title="ph.in"
-phonons on a grid
- &inputph
-  reduce_io   = .true.
-  outdir      = '.', ! Set you output directory
-  prefix      = 'your_prefix', ! your scf prefix
-  tr2_ph      = 1e-20,       ! Set this bit high for good values
-  search_sym  = .false.,     ! Symmetry must be off for random q-point clouds.
-  lmultipole  = .true.,      ! Writes the charge-density response to disk.
-  fildrho     = 'drho.dat.{}',
-  fildvscf    = 'drhodv.dat.{}'
- /
+multipole perturbation calculation
+&inputph
+  reduce_io  = .true.,
+  outdir     = '.',
+  prefix     = 'your_prefix',   ! must match scf.in prefix
+  tr2_ph     = 1e-20,           ! tight threshold is critical for clean fits
+  search_sym = .false.,         ! symmetry must be off for random q-point clouds
+  lmultipole = .true.,          ! writes charge-density response for multipole fit
+  fildrho    = 'drho.dat.{}',
+  fildvscf   = 'drhodv.dat.{}'
+/
 ```
 
-!!! warning ""
-    - **`tr2_ph`** : A loose threshold produces noisy response functions that degrade the fit.
+!!! warning "Keep `lmacro` consistent with `--screened`"
+    By default in QE, the macroscopic electric field is already removed from `drho.dat.XX`, so you should **not** pass `--screened` to `multipole.py`:
+
+    ```fortran
+    lmacro = .true.    ! default: do NOT pass --screened
+    ```
+
+    Only pass `--screened` if you explicitly disable it in `ph.in`:
+
+    ```fortran
+    lmacro = .false.   ! pass --screened to multipole.py
+    ```
 
 ---
 
-## Step 3: Generating the DFPT Input Files
+## 2. Generate the DFPT Input Files
 
-After creating the `ph.in` template file, run `multipole.py` in preparation mode from the directory containing your `.save` folder:
-```bash
-python3 multipole.py -e --order 3 --epsil_order 4 -p --alat 1B --q_min 0.005 --q_max 0.015 --nq 25
-```
-This command produces `qpoints.dat` and a set of `ph.in.X` input files, one per q-point.
+With `scf.in` and `ph.in` ready, run `multipole.py` in preparation mode (`-p`) to sample a small random shell of $\mathbf{q}$-points around $\Gamma$ and build the symmetry null-space matrices. Choose the tab matching your material type:
 
-One of the important things to notice is the number of free components for the multipole tensors printed in the summary:
+=== "Polar 3D (e.g., wurtzite GaN)"
+
+    ```bash
+    python3 multipole.py -e --order 3 --epsil_order 4 -p \
+      --alat 6.0831B --q_min 0.001 --q_max 0.020 --nq 15 --seed 42
+    ```
+
+=== "Non-polar 3D (e.g., bulk Si)"
+
+    ```bash
+    python3 multipole.py -e --order 3 --non_polar -p \
+      --alat 10.2600B --q_min 0.030 --q_max 0.060 --nq 25 --seed 42
+    ```
+
+=== "2D Material (bulk-like SCF without `assume_isolated`)"
+
+    ```bash
+    python3 multipole.py -e --order 3 -p \
+      --alat <alat_bohr>B --q_min 0.005 --q_max 0.020 --nq 25 --seed 42
+    ```
+
+This generates:
+
+* `qpoints.dat`: the sampled $\mathbf{q}$-points (in units of $2\pi/a$).
+* `ph.in.01`, `ph.in.02`, ..., `ph.in.NN`: zero-padded `ph.x` input files.
+* `smq1_prime.npz` (and `smq2_prime.npz` if `--epsil_order` is given): sensing matrices.
+* `ns_mp*.npz` (and `ns_epsil*.npz` if `--epsil_order` is given): symmetry null-space matrices.
+
+Check the symmetry summary printed to your terminal (shown here for a 3-atom unit cell):
+
 ```text
 Summary of multipole tensors:
 - Born effective charges
   Size: 27  | Free: 4
   Index 0   | Mo  | Free: 2
-  Index 2   | Te  | Free: 2
-  Index 3   | Te  | Free: 2
+  Index 1   | Te  | Free: 2
 - Quadrupoles
   Size: 81  | Free: 12
   Index 0   | Mo  | Free: 4
-  Index 2   | Te  | Free: 4
-  Index 3   | Te  | Free: 4
+  Index 1   | Te  | Free: 4
 - Total number of free components: 16
 ```
 
+(Only symmetry-inequivalent representative atoms are listed; `Size` counts `9 × n_representative` or `27 × n_representative`, and charge neutrality further constrains the free count.)
+
 !!! warning "Choosing `--nq`"
-    The number of q-points must always exceed the **Total number of free components**. As a rule of thumb,
-    use at least **1.5 ×** this value, and verify the quality of the fit afterwards — see
-    [Step 6](#step-6-interpreting-the-diagnostics) for guidance.
-
-!!! warning "Non-polar materials"
-    Add the flag --non_polar for non_polar materials.
-**Flag reference:**
-
-| Flag | Purpose |
-|---|---|
-| `-p` | Preparation mode — generates `qpoints.dat` and the numbered `ph.in.X` input files. |
-| `--order 3` | Fits up to quadrupole order ($\mathcal{O}(q^3)$). |
-| `-e` / `--epsil_order 4` | **3D bulk only.** Simultaneously fits and subtracts the macroscopic electric-field divergence alongside the multipoles. |
-| `--alat 1B` | Sets the lattice parameter units to Bohr (a.u.). Here, `1B` represents `1 Bohr`. **Replace** `1` with the actual numerical values. You can easily find the value in the output of your `scf` run (search for `lattice parameter (alat)`).  |
-| `--q_min` / `--q_max` | Defines the spherical q-point shell (in units of $2\pi/a$). This needs to checked carefully (see [Step 6](#step-6-interpreting-the-diagnostics)). A good starting range is `q_min = 0.001 * alat` and `q_max = 0.003*alat` |
-| `--nq 15` | Number of randomised q-points within the shell. |
+    `--nq` must exceed the **Total number of free components**. Aim for at least **$1.5\times$** that number so the linear fit is safely overdetermined. You will verify the matrix rank and $R^2$ score in Step 5.
 
 !!! note "2D materials"
-    For 2D materials, it is recommended to perform a separate `scf` run without the `assume_isolated` flag, solely for computing the quadrupoles.
+    For 2D monolayers (such as InSe or $\text{WSe}_2$), run the quadrupole `scf.in` and `multipole.py` calculation **without** setting the 2D isolation flag:
 
+    ```fortran
+    assume_isolated = '2D'   ! omit this line for quadrupole extraction
+    ```
 
-!!! tip "Tip"
-    In most cases, it is better to turn off spin-orbit coupling to reduce computational cost.
+    LetzElPhC automatically converts the resulting 3D quadrupole tensor into the effective 2D form when reading `ph_save/` for a 2D system.
+
+### Flag Reference
+
+| Flag | Purpose |
+| :--- | :--- |
+| `-e` / `--mpe` | Computes multipole symmetry null spaces and performs the multipole expansion (required in Step 2 so `ns_mp*.npz` are created). **Not** an alias for `--epsil_order`. |
+| `-p` / `--sensing` | Preparation mode: writes `qpoints.dat`, `ph.in.01..NN`, and sensing matrices. |
+| `-f` | Fitting mode: solves the least-squares problem and writes `born_charge.fmt`, `quadrupole.fmt` (and `epsilon.fmt` if `--epsil_order` is set). |
+| `--order 3` | Fits multipoles up to quadrupole order ($\mathcal{O}(q^3)$: Born charges + quadrupoles). |
+| `--epsil_order 4` | *(Optional, 3D bulk)* Also fits the macroscopic inverse dielectric function expansion up to 4th order (must be an even integer; reads `drhodv.dat.XX` and writes `epsilon.fmt`). |
+| `--non_polar` | Sets Born effective charges to zero (use for non-polar solids such as bulk Si). **Must be passed in both Step 2 and Step 4.** |
+| `--alat <val>B` | Lattice constant (`B` = Bohr, `A` = Ångström) from `lattice parameter (alat)` in `scf.out`. Required when ASE is installed. |
+| `--q_min` / `--q_max` | Radial shell of random $\mathbf{q}$-points in units of $2\pi/a$ (`|q| = q_red * 2π / alat`). Good starting ranges: `0.001`–`0.020` for polar 3D (GaN used `alat = 6.0831B`, $q \in [0.001, 0.020]$) and `0.030`–`0.060` for non-polar Si (`alat = 10.26B`). |
+| `--nq <N>` | Number of random $\mathbf{q}$-points generated in the shell. |
+| `--seed <int>` | Fixes the random number generator seed for reproducibility. |
+| `--screened` | Set **only** if `lmacro` was disabled (`.false.`) in `ph.in` (divides `drho` by $\epsilon(\mathbf{q})$). |
 
 ---
 
-## Step 4: Running the DFPT Calculations
+## 3. Run the DFPT Calculations
 
-Submit the calculations for each generated q-point:
+Run `ph.x` on each generated **zero-padded** input file `ph.in.01` … `ph.in.NN` (either sequentially in a loop or as separate cluster jobs):
+
 ```bash
-srun -n ${SLURM_NTASKS} ph.x -nk 8 < ph.in.X | tee ph.out
+for f in ph.in.[0-9][0-9]; do
+    idx="${f##*.}"
+    mpirun -n 4 ph.x -nk 2 < "$f" > "ph.${idx}.out"
+done
 ```
 
-!!! tip "Computational cost"
-    Each q-point requires only a **single** self-consistent response loop, making these runs
-    significantly cheaper than a full phonon calculation (phonons require roughly $3 \times natom$). The investment is well worth the
-    improvement in phonon deformation potentials and interpolation accuracy.
+Once finished, verify that `drho.dat.01` … `drho.dat.NN` (and `drhodv.dat.01` … `drhodv.dat.NN` if you used `--epsil_order`) are present in the directory where you will run the fit.
 
 ---
 
-## Step 5: Fitting the Quadrupole Tensors
+## 4. Fit the Quadrupole Tensors
 
-Once all `drho.dat.X` files have been generated, run the least-squares fit using the **same physics
-flags** as in Step 2:
-```bash
-python3 multipole.py -f --order 3 --epsil_order 4 --alat 1B --nq 25
+Run `multipole.py` in fitting mode (`-f`) using the **exact same physics flags** you passed in Step 2 (`--order`, `--epsil_order`, `--non_polar`, `--alat`, `--nq`, and `--screened` if used):
+
+=== "Polar 3D (GaN example)"
+
+    ```bash
+    python3 multipole.py -f --order 3 --epsil_order 4 \
+      --alat 6.0831B --nq 15
+    ```
+
+=== "Non-polar 3D (Si example)"
+
+    ```bash
+    python3 multipole.py -f --order 3 --non_polar \
+      --alat 10.2600B --nq 25
+    ```
+
+=== "2D Material"
+
+    ```bash
+    python3 multipole.py -f --order 3 \
+      --alat <alat_bohr>B --nq 25
+    ```
+
+(`-e` is optional here because `ns_mp*.npz` from Step 2 are reloaded automatically; pass `-e` if you moved directories and want them recomputed. **Do not forget `--non_polar`** if you used it in Step 2, otherwise `multipole.py` attempts to fit Born effective charges and fails with a shape mismatch.)
+
+This writes `quadrupole.fmt` (along with `born_charge.fmt` and optionally `epsilon.fmt`).
+
+---
+
+## 5. Check the Fit Diagnostics
+
+Before using `quadrupole.fmt`, inspect the summary block printed by `multipole.py`:
+
+```text
+Summary of multipole tensors fitting:
+- Free multipole components: 10
+- Rank of coefficient matrix: 10
+- RMSE: 8.57e-04 |e| / bohr^3
+- Mean relative error: 7.20e+07
+- Relative norm error: 0.0626
+- r2 score: 0.9961
 ```
 
-The script will:
+| Metric | Target | Meaning & Remedy |
+| :--- | :--- | :--- |
+| **Rank of coefficient matrix** | `== Free multipole components` | If smaller, the $\mathbf{q}$-point cloud is underdetermined: increase `--nq` and sample more directions. |
+| **$R^2$ score** | $> 0.99$ | $< 0.90$: tighten `tr2_ph` or tune `--q_min`/`--q_max` (too small gives numerical noise; too large introduces higher-order multipoles). $< 0.0$: check `lmacro`, `--screened`, and `--non_polar`. |
+| **Relative norm error** | $< 0.10$ | Euclidean residual norm divided by data norm (`0.06` $\approx 6\%$ deviation). |
+| **RMSE** | $10^{-3}$ to $10^{-5}\ |e|/\mathrm{bohr}^3$ | Absolute fit residual. |
+| **Mean relative error** | *Ignore* | Blows up whenever symmetry forces tensor components to exact zero (dividing by $\sim 10^{-15}$ noise). |
 
-1. Apply your crystal's spatial symmetry constraints to the tensor components.
-2. Analytically subtract the macroscopic electric-field contribution (if `-e` was specified).
-3. Solve an overdetermined least-squares system for the multipole tensors.
+Once the fit looks clean, copy `quadrupole.fmt` into your `ph_save/` directory and proceed with [Fourier interpolation](electron_phonon.md#4-fourier-interpolation-lelphc-i):
 
-After the fit completes, copy the output file to your `ph_save` directory:
 ```bash
 cp quadrupole.fmt /path/to/ph_save/
 ```
 
 ---
 
-## Step 6: Interpreting the Diagnostics
+## References
 
-The script prints a diagnostic block similar to the following:
-```text
-Summary of multipole tensors fitting:
-- Free multipole components:    10
-- Rank of coefficient matrix:   10
-- RMSE:                         8.57e-04 |e| / bohr³
-- Mean relative error:          7.20e+07
-- Relative norm error:          0.0626
-- R² score:                     0.9961
-```
-
-Each metric answers a specific question about the quality of your fit. If the fit quality is poor, you need to rerun the calculations with better inputs, mostly adjusting `q_min`, `q_max`, and `nq`.
-
----
-
-#### 1. Matrix Rank — The Pass/Fail Check
-
-> **Rule:** `Rank of coefficient matrix` ≥ `Free multipole components`
-
-**Free multipole components** is the number of symmetry-independent tensor elements your crystal
-requires (e.g., 10 for a wurtzite structure). **Rank** is the number of linearly independent
-equations provided by your q-point cloud. If the rank falls short, the system is underdetermined
-and the fit is unreliable — increase `--nq` and rerun.
-
----
-
-#### 2. R² Score — The Gold Standard
-
-> **Target:** R² > 0.99
-
-This measures how well the fitted analytical surface reproduces the raw DFT response data *after*
-the electric-field contribution has been removed. Interpretation:
-
-| R² value | Diagnosis |
-|---|---|
-| ≥ 0.99 | Excellent fit. |
-| 0.90 – 0.99 | Acceptable; consider tightening `tr2_ph` or adjusting the q-bracket. |
-| < 0.90 | Likely noise-dominated or q-points are outside the valid analytical regime. Adjust `--q_min`/`--q_max`. |
-| < 0.0 | The 3D non-analytic electric field was not properly subtracted. Verify the `-e` flag is being used for 3D bulk. |
-
----
-
-#### 3. Relative Norm Error — The Magnitude Check
-
-> **Target:** < 0.10
-
-This compares the Euclidean norm of the fitted tensor to the norm of the DFT data vector. A value
-of 0.06 means the overall magnitude of the fit deviates from the data by only 6% — an exceptionally
-tight result for complex polar materials.
-
----
-
-#### 4. RMSE — The Absolute Scale
-
-> **Target:** 10⁻³ to 10⁻⁵ \|e\| / bohr³
-
-The root-mean-square error gives the absolute physical residual between the fit and the data. Values
-in this range confirm that the discrepancy is microscopic relative to the physical scale of the
-response.
-
----
-
-#### 5. Mean Relative Error — The Illusion to Ignore
-
-> **Rule:** Disregard this metric for symmetric and piezoelectric crystals.
-
-Crystal symmetry often forces specific tensor components to be *exactly* zero. In practice, DFT
-outputs floating-point noise on the order of $10^{-15}$ rather than a true zero. The
-component-by-component division used to compute this metric then divides by near-zero denominators,
-causing the mean to explode to tens of millions of percent. **If your R² and RMSE are excellent,
-this number is meaningless and should be ignored entirely.**
+1. <a id="ref-1"></a>[M. Royo and M. Stengel, *Phys. Rev. X* **9**, 021050 (2019)](https://doi.org/10.1103/PhysRevX.9.021050)
+2. <a id="ref-2"></a>[M. Royo and M. Stengel, *Phys. Rev. X* **11**, 041027 (2021)](https://doi.org/10.1103/PhysRevX.11.041027)
+3. <a id="ref-3"></a>[F. Macheda, P. Barone, and F. Mauri, *Phys. Rev. B* **110**, 094306 (2024)](https://doi.org/10.1103/PhysRevB.110.094306)
+4. <a id="ref-4"></a>[C. Lin, S. Poncé, F. Macheda, F. Mauri, and N. Marzari, *PRX Energy* **5**, 013012 (2026)](https://doi.org/10.1103/hc53-g1p3)

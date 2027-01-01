@@ -1,17 +1,21 @@
 window.MathJax = {
+  loader: {
+    load: ["[tex]/boldsymbol"]
+  },
   tex: {
+    packages: { "[+]": ["boldsymbol"] },
     inlineMath: [["\\(", "\\)"], ["$", "$"]],
-    displayMath: [["\\\[", "\\\\]"], ["$$", "$$"]],
+    displayMath: [["\\[", "\\]"], ["$$", "$$"]],
     processEscapes: true,
     processEnvironments: true,
     tags: "ams"
   },
   options: {
-    processHtmlClass: 'arithmatex'
-    ignoreHtmlClass: "tex2jax_ignore",
+    processHtmlClass: "arithmatex",
+    ignoreHtmlClass: "tex2jax_ignore"
   }
 };
 
-document$.subscribe(() => { 
-  MathJax.typesetPromise()
-})
+document$.subscribe(() => {
+  MathJax.typesetPromise();
+});

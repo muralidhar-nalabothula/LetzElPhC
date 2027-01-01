@@ -3,39 +3,36 @@
   flex-wrap: wrap;
   white-space: normal;
   overflow: visible;
-  box-shadow: none !important; /* This removes the global underline */
+  box-shadow: none !important;
   border: none !important;
   background: transparent !important;
 }
 
-/* Hide the global sliding indicator which breaks on wrap */
 .md-typeset .tabbed-labels__indicator {
   display: none !important;
   height: 0 !important;
   width: 0 !important;
 }
 
-/* Ensure no pseudo-elements create a line */
 .md-typeset .tabbed-labels::before,
 .md-typeset .tabbed-labels::after {
   content: none !important;
   display: none !important;
 }
 
-/* Base style for labels */
 .md-typeset .tabbed-labels > label {
-  border-bottom: 2px solid transparent; /* Placeholder for alignment */
+  border-bottom: 2px solid transparent;
   padding-bottom: 2px;
   margin-bottom: 4px;
   display: inline-block;
   white-space: nowrap;
   cursor: pointer;
-  font-size: 1.00em; /* Larger text */
-  font-weight: 700;  /* Bolder text */
+  font-size: 1.0em;
+  font-weight: 700;
   line-height: 1.3;
 }
 
-/* Active tab styling . Currently 50 are coded. if more need add more*/
+/* Active tab styling (up to 50 tabs) */
 .md-typeset .tabbed-set > input:nth-child(1):checked ~ .tabbed-labels > :nth-child(1),
 .md-typeset .tabbed-set > input:nth-child(2):checked ~ .tabbed-labels > :nth-child(2),
 .md-typeset .tabbed-set > input:nth-child(3):checked ~ .tabbed-labels > :nth-child(3),
@@ -85,18 +82,305 @@
 .md-typeset .tabbed-set > input:nth-child(47):checked ~ .tabbed-labels > :nth-child(47),
 .md-typeset .tabbed-set > input:nth-child(48):checked ~ .tabbed-labels > :nth-child(48),
 .md-typeset .tabbed-set > input:nth-child(49):checked ~ .tabbed-labels > :nth-child(49),
-.md-typeset .tabbed-set > input:nth-child(50):checked ~ .tabbed-labels > :nth-child(50)
-{
+.md-typeset .tabbed-set > input:nth-child(50):checked ~ .tabbed-labels > :nth-child(50) {
   border-bottom: 4px solid var(--md-accent-fg-color);
   color: var(--md-accent-fg-color);
   font-weight: 700;
   padding-bottom: 0.45em;
 }
 
+/* Landing page hero */
+.letz-hero {
+  text-align: center;
+  padding: 1.5rem 1rem 1rem;
+  margin-bottom: 1.25rem;
+}
 
+.letz-hero img {
+  max-width: min(300px, 100%);
+  height: auto;
+  display: block;
+  margin: 0 auto 1rem;
+}
 
+.letz-hero p {
+  font-size: 1.05rem;
+  max-width: 46rem;
+  margin: 0.4rem auto 1rem;
+  opacity: 0.9;
+}
 
-/* Mermaid Diagram Customization */
+.letz-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem;
+  margin-bottom: 1rem;
+}
+
+.letz-cta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.6rem;
+}
+
+/* Scientific figures: always strictly contained within their column */
+.md-typeset figure.letz-figure {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  margin: 1.5rem auto;
+  padding: 0;
+  text-align: center;
+}
+
+.md-typeset figure.letz-figure--narrow {
+  max-width: min(500px, 100%);
+}
+
+.md-typeset figure.letz-figure--medium {
+  max-width: min(640px, 100%);
+}
+
+.md-typeset figure.letz-figure figcaption {
+  font-size: 0.85rem;
+  color: var(--md-default-fg-color--light);
+  max-width: 100%;
+  margin: 0.5rem auto 0;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.md-typeset figure.letz-figure--centered figcaption {
+  width: 100%;
+  text-align: center;
+}
+
+.md-typeset figure.letz-figure img {
+  box-sizing: border-box;
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  background-color: #ffffff;
+  border: 1px solid rgba(128, 128, 128, 0.25);
+  border-radius: 6px;
+  padding: 6px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+}
+
+.md-typeset figure.letz-figure--transparent img {
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
+}
+
+.md-typeset figure.letz-figure img.letz-img-dark {
+  display: none;
+}
+
+[data-md-color-scheme="slate"] .md-typeset figure.letz-figure img.letz-img-light {
+  display: none;
+}
+
+[data-md-color-scheme="slate"] .md-typeset figure.letz-figure img.letz-img-dark {
+  display: block;
+}
+
+/* Home figure carousel */
+.letz-carousel {
+  position: relative;
+  max-width: min(760px, 100%);
+  margin: 1rem auto 1.5rem;
+  outline: none;
+}
+
+.letz-carousel__viewport {
+  display: grid;
+  grid-template-areas: "slide";
+  align-items: center;
+  width: 100%;
+}
+
+.letz-carousel__slide {
+  grid-area: slide;
+  margin: 0 !important;
+  padding: 0 2.75rem !important;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.35s ease, visibility 0.35s ease;
+}
+
+.letz-carousel__slide.is-active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.letz-carousel__stage {
+  width: 100%;
+  height: 330px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.md-typeset figure.letz-carousel__slide img {
+  max-height: 330px;
+  max-width: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+.md-typeset figure.letz-carousel__slide figcaption {
+  width: 100%;
+  margin-top: 0.65rem;
+  text-align: center;
+}
+
+.letz-carousel__btn {
+  position: absolute;
+  top: 44%;
+  transform: translateY(-50%);
+  z-index: 2;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  background: var(--md-default-bg-color);
+  color: var(--md-default-fg-color--light);
+  font-size: 1.35rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  opacity: 0.78;
+  transition: opacity 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+.letz-carousel__btn:hover,
+.letz-carousel__btn:focus-visible {
+  opacity: 1;
+  color: var(--md-accent-fg-color);
+  border-color: var(--md-accent-fg-color);
+}
+
+.letz-carousel__btn--prev {
+  left: 0;
+}
+
+.letz-carousel__btn--next {
+  right: 0;
+}
+
+.letz-carousel__dots {
+  display: flex;
+  justify-content: center;
+  gap: 0.45rem;
+  margin-top: 0.65rem;
+}
+
+.letz-carousel__dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  background: var(--md-default-fg-color--lightest);
+  transition: background-color 0.2s ease, transform 0.2s ease;
+}
+
+.letz-carousel__dot:hover,
+.letz-carousel__dot:focus-visible {
+  background: var(--md-default-fg-color--light);
+}
+
+.letz-carousel__dot.is-active {
+  background: var(--md-accent-fg-color);
+  transform: scale(1.2);
+}
+
+@media (max-width: 600px) {
+  .letz-carousel__stage {
+    height: 230px;
+  }
+
+  .md-typeset figure.letz-carousel__slide img {
+    max-height: 230px;
+  }
+
+  .letz-carousel__slide {
+    padding: 0 2rem !important;
+  }
+}
+
+/* Two-column gallery helper (minmax(0, 1fr) prevents overflow) */
+.letz-fig-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  align-items: start;
+  margin: 1.25rem 0;
+  width: 100%;
+  max-width: 100%;
+}
+
+.letz-fig-grid figure.letz-figure {
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .letz-fig-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Card grid */
+.grid.cards > ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+  list-style: none;
+  padding: 0;
+  margin: 1rem 0;
+}
+
+@media (max-width: 600px) {
+  .grid.cards > ul {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.grid.cards > ul > li {
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 6px;
+  padding: 0.9rem 1rem;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.grid.cards > ul > li:hover {
+  border-color: var(--md-accent-fg-color);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+}
+
+/* Keep Mermaid diagrams inside the content column */
+.mermaid {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 :root {
   --mermaid-node-fill: var(--md-primary-fg-color--light);
   --mermaid-node-stroke: var(--md-default-fg-color);
@@ -104,10 +388,10 @@
   --mermaid-edge-color: var(--md-default-fg-color);
 }
 
-.mermaid .node rect, 
-.mermaid .node circle, 
-.mermaid .node ellipse, 
-.mermaid .node polygon, 
+.mermaid .node rect,
+.mermaid .node circle,
+.mermaid .node ellipse,
+.mermaid .node polygon,
 .mermaid .node path {
   fill: var(--mermaid-node-fill) !important;
   stroke: var(--mermaid-node-stroke) !important;
