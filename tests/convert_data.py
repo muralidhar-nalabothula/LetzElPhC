@@ -157,3 +157,4 @@ if __name__ == "__main__":
         convert_save_dbs(args['to_double'].strip(), [np.double, np.single], np.double, replace=True)
     elif args['to_float'] != '':
         convert_save_dbs(args['to_float'].strip(), [np.double, np.single], np.single, replace=True)
+
