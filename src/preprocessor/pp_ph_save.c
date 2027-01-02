@@ -556,7 +556,7 @@ static int copy_ph_pool_file(const char* out_dir, const char* ph_save_dir,
     for (ND_int iphx_pool = 0; iphx_pool < ph_x_qpools; ++iphx_pool)
     {
         char ph0_tmp[32];
-        snprintf(ph0_tmp, sizeof(ph0_tmp), "_ph%lld", iphx_pool);
+        snprintf(ph0_tmp, sizeof(ph0_tmp), "_ph%lld", (long long)iphx_pool);
         if (idyn > 0)
         {
             snprintf(buf_tmp, buf_len, "%s.q_%d", scf_prefix, idyn + 1);

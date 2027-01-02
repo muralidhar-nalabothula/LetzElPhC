@@ -19,6 +19,14 @@
 #include "qe_io.h"
 #include "wfc/wfc.h"
 
+struct FortranStream
+{
+    FILE* fp;
+    bool is_complex;
+    ND_int repeat_left;
+    ELPH_cmplx repeat_val;
+};
+
 static bool parse_fortran_double(FILE* fp, const char delim, double* out)
 {
     char buf[128];
@@ -78,26 +86,196 @@ static bool parse_fortran_double(FILE* fp, const char delim, double* out)
     return true;
 }
 
-static void read_fortran_complex(FILE* fp, ELPH_cmplx* out)
+static bool parse_fortran_double_from_buf(const char* buf, const size_t pos,
+                                          double* out)
 {
-    int ch = 0;
-    while ((ch = fgetc(fp)) != EOF && isspace((unsigned char)ch))
+    if (pos == 0)
     {
+        return false;
     }
-    if (ch != '(')
+    char* endptr = NULL;
+    const double val = strtod(buf, &endptr);
+    if (endptr == buf || *endptr != '\0')
     {
-        error_msg("Expected '(' while reading Fortran complex number");
+        return false;
     }
+    *out = val;
+    return true;
+}
 
+static bool parse_repeat_count(const char* buf, const size_t len,
+                               const ND_int max_remaining, ND_int* out)
+{
+    if (len == 0 || max_remaining < 1)
+    {
+        return false;
+    }
+    ND_int val = 0;
+    for (size_t i = 0; i < len; ++i)
+    {
+        const unsigned char c = (unsigned char)buf[i];
+        if (!isdigit(c))
+        {
+            return false;
+        }
+        const ND_int digit = c - '0';
+        if (digit > max_remaining || val > (max_remaining - digit) / 10)
+        {
+            return false;
+        }
+        val = val * 10 + digit;
+    }
+    if (val < 1)
+    {
+        return false;
+    }
+    *out = val;
+    return true;
+}
+
+static bool read_fortran_complex_pair(FILE* fp, ELPH_cmplx* out)
+{
     double re = 0.0;
     double im = 0.0;
     if (!parse_fortran_double(fp, ',', &re) ||
         !parse_fortran_double(fp, ')', &im))
     {
-        error_msg("Error parsing Fortran complex pair (re, im)");
+        return false;
+    }
+    *out = re + I * im;
+    return true;
+}
+
+static void consume_optional_list_comma(FILE* fp)
+{
+    int ch = 0;
+    while ((ch = fgetc(fp)) != EOF && isspace((unsigned char)ch))
+    {
+    }
+    if (ch != EOF && ch != ',')
+    {
+        ungetc(ch, fp);
+    }
+}
+
+static bool read_next_fortran_value(struct FortranStream* st,
+                                    const ND_int remaining, ELPH_cmplx* out)
+{
+    if (st->repeat_left > 0)
+    {
+        --st->repeat_left;
+        *out = st->repeat_val;
+        return true;
     }
 
-    *out = re + I * im;
+    int ch = 0;
+    while ((ch = fgetc(st->fp)) != EOF && isspace((unsigned char)ch))
+    {
+    }
+    if (ch == EOF)
+    {
+        return false;
+    }
+
+    if (ch == '(')
+    {
+        if (!st->is_complex || !read_fortran_complex_pair(st->fp, out))
+        {
+            return false;
+        }
+        consume_optional_list_comma(st->fp);
+        return true;
+    }
+
+    char buf[128];
+    size_t pos = 0;
+    while (ch != EOF && !isspace((unsigned char)ch) && ch != ',' && ch != '*')
+    {
+        if (pos + 1 >= sizeof(buf))
+        {
+            return false;
+        }
+        if (ch == 'd' || ch == 'D')
+        {
+            ch = 'e';
+        }
+        buf[pos++] = ch;
+        ch = fgetc(st->fp);
+    }
+    buf[pos] = '\0';
+
+    if (ch == '*')
+    {
+        ND_int repeat = 0;
+        if (!parse_repeat_count(buf, pos, remaining, &repeat))
+        {
+            return false;
+        }
+        int next_ch = fgetc(st->fp);
+        if (next_ch == EOF || isspace((unsigned char)next_ch) || next_ch == ',')
+        {
+            return false;
+        }
+        ELPH_cmplx val = 0.0;
+        if (st->is_complex)
+        {
+            if (next_ch != '(' || !read_fortran_complex_pair(st->fp, &val))
+            {
+                return false;
+            }
+            consume_optional_list_comma(st->fp);
+        }
+        else
+        {
+            pos = 0;
+            while (next_ch != EOF && !isspace((unsigned char)next_ch) &&
+                   next_ch != ',')
+            {
+                if (next_ch == '*' || pos + 1 >= sizeof(buf))
+                {
+                    return false;
+                }
+                if (next_ch == 'd' || next_ch == 'D')
+                {
+                    next_ch = 'e';
+                }
+                buf[pos++] = next_ch;
+                next_ch = fgetc(st->fp);
+            }
+            buf[pos] = '\0';
+            double re = 0.0;
+            if (!parse_fortran_double_from_buf(buf, pos, &re))
+            {
+                return false;
+            }
+            val = re;
+            if (next_ch != ',')
+            {
+                consume_optional_list_comma(st->fp);
+            }
+        }
+        st->repeat_val = val;
+        st->repeat_left = repeat - 1;
+        *out = val;
+        return true;
+    }
+
+    if (st->is_complex)
+    {
+        return false;
+    }
+
+    double re = 0.0;
+    if (!parse_fortran_double_from_buf(buf, pos, &re))
+    {
+        return false;
+    }
+    if (ch != ',')
+    {
+        consume_optional_list_comma(st->fp);
+    }
+    *out = re;
+    return true;
 }
 
 static void read_dns_array_qe(const char* dns_file,
@@ -116,6 +294,8 @@ static void read_dns_array_qe(const char* dns_file,
     const ND_int nspin_hub = hubbard->nspin_hub;
     const ND_int nmodes = lattice->nmodes;
     const ND_int ldim = hubbard->ldim;
+    ND_int remaining = nmodes * natom * nspin_hub * ldim * ldim;
+    struct FortranStream stream = {fp, true, 0, 0.0};
 
     // QE writes Fortran array dns(m1, m2, is, nah, mode) in column-major order:
     // m1 fastest, then m2, then is, then nah, then mode.
@@ -130,7 +310,14 @@ static void read_dns_array_qe(const char* dns_file,
                     for (ND_int m1 = 0; m1 < ldim; ++m1)
                     {
                         ELPH_cmplx val = 0.0;
-                        read_fortran_complex(fp, &val);
+                        if (!read_next_fortran_value(&stream, remaining, &val))
+                        {
+                            fclose(fp);
+                            error_msg(
+                                "Error parsing Fortran complex value in "
+                                "dnsbare/dnsscf file");
+                        }
+                        --remaining;
                         const ND_int idx =
                             (((imode * natom + nah) * nspin_hub + is) * ldim +
                              m1) *
@@ -167,6 +354,8 @@ void read_occup_txt_qe(const char* occup_file, const struct Lattice* lattice,
     const ND_int ldim = hubbard->ldim;
     const ND_int ntotal = natom * nspin_hub * ldim * ldim;
     const bool is_noncolin = (lattice->nspinor == 2);
+    ND_int remaining = ntotal;
+    struct FortranStream stream = {fp, is_noncolin, 0, 0.0};
 
     free(hubbard->ns);
     hubbard->ns = malloc(sizeof(ELPH_cmplx) * ntotal);
@@ -184,22 +373,13 @@ void read_occup_txt_qe(const char* occup_file, const struct Lattice* lattice,
                 for (ND_int m1 = 0; m1 < ldim; ++m1)
                 {
                     ELPH_cmplx val = 0.0;
-                    if (is_noncolin)
+                    if (!read_next_fortran_value(&stream, remaining, &val))
                     {
-                        read_fortran_complex(fp, &val);
+                        fclose(fp);
+                        error_msg(
+                            "Error reading occupation matrix from occup.txt");
                     }
-                    else
-                    {
-                        double re = 0.0;
-                        if (!parse_fortran_double(fp, '\0', &re))
-                        {
-                            fclose(fp);
-                            error_msg(
-                                "Error reading occupation matrix from "
-                                "occup.txt");
-                        }
-                        val = re;
-                    }
+                    --remaining;
                     const ND_int idx =
                         ((na * nspin_hub + is) * ldim + m1) * ldim + m2;
                     hubbard->ns[idx] = val;
@@ -510,7 +690,8 @@ void get_hubbard_dns_qe(const char* ph_save_dir, const ND_int iq_BZ,
 
     bool dnsbare_file_exists = false;
     char small_buf[48];
-    snprintf(small_buf, sizeof(small_buf), "dnsbare%lld", iq_BZ + 1);
+    snprintf(small_buf, sizeof(small_buf), "dnsbare%lld",
+             (long long)(iq_BZ + 1));
     cwk_path_join(ph_save_dir, small_buf, tmp_path, tmp_len);
 
     if (Comm->commQ_rank == 0)
@@ -558,11 +739,12 @@ void get_hubbard_dns_qe(const char* ph_save_dir, const ND_int iq_BZ,
             CHECK_ALLOC(pat_vecs);
 
             snprintf(small_buf, sizeof(small_buf), "patterns.%lld.xml",
-                     iq_BZ + 1);
+                     (long long)(iq_BZ + 1));
             cwk_path_join(ph_save_dir, small_buf, tmp_path, tmp_len);
             read_pattern_qe(tmp_path, lattice, pat_vecs);
 
-            snprintf(small_buf, sizeof(small_buf), "dnsscf%lld", iq_BZ + 1);
+            snprintf(small_buf, sizeof(small_buf), "dnsscf%lld",
+                     (long long)(iq_BZ + 1));
             cwk_path_join(ph_save_dir, small_buf, tmp_path, tmp_len);
             read_dnsscf_qe(tmp_path, lattice, hubbard, eigVec, pat_vecs,
                            dnsscf_mode);

@@ -244,7 +244,7 @@ void apply_acoustic_sum_rule_born_charges(enum asr_kind mode, ELPH_float* Zborn,
         {
             fprintf(stderr,
                     "Warning: Born LSMR solver status %d after %lld iters\n",
-                    status, itn);
+                    status, (long long)itn);
         }
 
         // 4. Compute Correction (A^T * lambda)
@@ -456,7 +456,7 @@ void apply_acoustic_sum_rule_fc(enum asr_kind mode, const ND_int* qgrid,
         fprintf(
             stderr,
             "Warning: LSMR solver stopped with status %d after %lld iters\n",
-            status, itn);
+            status, (long long)itn);
     }
 
     // 5. Compute Final Projected Force Constants

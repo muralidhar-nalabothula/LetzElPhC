@@ -192,17 +192,73 @@ static void init_hubbard_band_occ_root(int dbid, const char* xml_path,
                 }
                 if (nbnds < nb_tot)
                 {
-                    const ELPH_float occ_last =
-                        occ[(is * nibz + ik) * nbnds + (nbnds - 1)];
-                    const ELPH_float occ_next =
-                        wgauss_qe((fermi_ha[is] - ev[nbnds]) / degauss_ha,
-                                  smearing_order);
-                    if (fabs(occ_last) > ELPH_EPS || fabs(occ_next) > ELPH_EPS)
+                    for (ND_int ib = nbnds; ib < nb_tot; ++ib)
                     {
-                        ok = false;
+                        const ELPH_float occ_excl =
+                            wgauss_qe((fermi_ha[is] - ev[ib]) / degauss_ha,
+                                      smearing_order);
+                        if (fabs(occ_excl) > ELPH_EPS)
+                        {
+                            ok = false;
+                            break;
+                        }
                     }
                 }
             }
+        }
+    }
+
+    if (ok)
+    {
+        const ND_int nk_bz = lattice->nkpts_BZ;
+        if (nelec <= ELPH_EPS || nk_bz <= 0 || !lattice->kmap)
+        {
+            ok = false;
+        }
+        else
+        {
+            const double occ_per_state =
+                (nspin == 1 && lattice->nspinor == 1) ? 2.0 : 1.0;
+            double* k_weights = calloc(nibz, sizeof(double));
+            CHECK_ALLOC(k_weights);
+            for (ND_int ikbz = 0; ikbz < nk_bz; ++ikbz)
+            {
+                const int ik = lattice->kmap[2 * ikbz];
+                if (ik < 0 || ik >= nibz)
+                {
+                    ok = false;
+                    break;
+                }
+                k_weights[ik] += 1.0 / nk_bz;
+            }
+            if (ok)
+            {
+                double nelec_sum = 0.0;
+                for (ND_int is = 0; is < nspin; ++is)
+                {
+                    for (ND_int ik = 0; ik < nibz; ++ik)
+                    {
+                        const double w_k = k_weights[ik] * occ_per_state;
+                        const ELPH_float* occ_k =
+                            occ + (is * nibz + ik) * nbnds;
+                        for (ND_int ib = 0; ib < nbnds; ++ib)
+                        {
+                            nelec_sum += w_k * occ_k[ib];
+                        }
+                    }
+                }
+                const double eps = ELPH_EPS;
+                const double eps6 = ELPH_EPS6;
+                const double nelec_d = nelec;
+                const double nelec_tol =
+                    is_fixed ? MAX(eps, eps6 * fabs(nelec_d))
+                             : MAX(10.0 * eps, 10.0 * eps6 * fabs(nelec_d));
+                if (fabs(nelec_sum - nelec_d) > nelec_tol)
+                {
+                    ok = false;
+                }
+            }
+            free(k_weights);
         }
     }
 

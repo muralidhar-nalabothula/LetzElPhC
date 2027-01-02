@@ -930,12 +930,13 @@ static void parse_upf1_kb(ezxml_t upfFP, struct local_pseudo* loc_pseudo,
         {
             error_msg("Missing radial size line in UPF-1 PP_BETA");
         }
-        ND_int mesh_beta = 0;
-        if (sscanf(line_buf, "%lld", &mesh_beta) != 1 || mesh_beta <= 0 ||
-            mesh_beta > ngrid)
+        long long mesh_beta_tmp = 0;
+        if (sscanf(line_buf, "%lld", &mesh_beta_tmp) != 1 ||
+            mesh_beta_tmp <= 0 || mesh_beta_tmp > ngrid)
         {
             error_msg("Invalid beta mesh size in UPF-1 PP_BETA");
         }
+        ND_int mesh_beta = mesh_beta_tmp;
         kb->ngrid[ib] = mesh_beta;
 
         if (parse_upf_floats(ptr, beta_raw + ib * ngrid, mesh_beta, NULL) !=
@@ -956,11 +957,12 @@ static void parse_upf1_kb(ezxml_t upfFP, struct local_pseudo* loc_pseudo,
     {
         error_msg("Missing count line in UPF-1 PP_DIJ");
     }
-    ND_int n_nonzero = 0;
-    if (sscanf(line_buf, "%lld", &n_nonzero) != 1 || n_nonzero < 0)
+    long long n_nonzero_tmp = 0;
+    if (sscanf(line_buf, "%lld", &n_nonzero_tmp) != 1 || n_nonzero_tmp < 0)
     {
         error_msg("Invalid nonzero entry count in UPF-1 PP_DIJ");
     }
+    ND_int n_nonzero = n_nonzero_tmp;
 
     for (ND_int k = 0; k < n_nonzero; ++k)
     {
@@ -968,16 +970,19 @@ static void parse_upf1_kb(ezxml_t upfFP, struct local_pseudo* loc_pseudo,
         {
             error_msg("Unexpected EOF in UPF-1 PP_DIJ entries");
         }
-        ND_int i1 = 0;
-        ND_int i2 = 0;
+        long long i1_tmp = 0;
+        long long i2_tmp = 0;
         char dval_tok[64] = "";
         ELPH_float dval = 0.0;
-        if (sscanf(line_buf, "%lld %lld %63s", &i1, &i2, dval_tok) != 3 ||
-            i1 < 1 || i1 > nbeta || i2 < 1 || i2 > nbeta ||
+        if (sscanf(line_buf, "%lld %lld %63s", &i1_tmp, &i2_tmp, dval_tok) !=
+                3 ||
+            i1_tmp < 1 || i1_tmp > nbeta || i2_tmp < 1 || i2_tmp > nbeta ||
             parse_upf_floats(dval_tok, &dval, 1, NULL) != 1)
         {
             error_msg("Invalid entry in UPF-1 PP_DIJ");
         }
+        ND_int i1 = i1_tmp;
+        ND_int i2 = i2_tmp;
         dij[(i1 - 1) * nbeta + (i2 - 1)] = dval;
         dij[(i2 - 1) * nbeta + (i1 - 1)] = dval;
     }
@@ -1123,7 +1128,13 @@ static void parse_upf1(FILE* fp, struct upf_parse_flags flags,
     ND_int nbeta = 0;
     if (fgets(xml_buf, 1000, fp))
     {
-        sscanf(xml_buf, "%lld %lld", &nwfc, &nbeta);
+        long long nwfc_tmp = 0;
+        long long nbeta_tmp = 0;
+        if (sscanf(xml_buf, "%lld %lld", &nwfc_tmp, &nbeta_tmp) == 2)
+        {
+            nwfc = nwfc_tmp;
+            nbeta = nbeta_tmp;
+        }
     }
     loc_pseudo->has_so = false;
 
